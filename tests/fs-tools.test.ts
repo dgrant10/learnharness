@@ -223,6 +223,8 @@ describe("sensitive locations under home are off-limits", () => {
 		assert.equal(isSensitivePath(path.join(home, ".claude", "projects", "x.jsonl"), home), true);
 		assert.equal(isSensitivePath(path.join(home, ".SSH", "id_rsa"), home), true);
 		assert.equal(isSensitivePath(path.join(home, ".config", "gcloud", "credentials.db"), home), true);
+		assert.equal(isSensitivePath(path.join(home, ".config", "csu-canvas", "config.json"), home), true);
+		assert.equal(isSensitivePath(path.join(home, ".config", "csu-canvas", "chrome-profile", "Cookies"), home), true);
 		assert.equal(isSensitivePath(path.join(home, "Library", "Keychains", "login.keychain-db"), home), true);
 		assert.equal(isSensitivePath(path.join(home, "work", ".env"), home), true);
 		assert.equal(isSensitivePath(path.join(os.tmpdir(), "elsewhere", ".env.production"), home), true);

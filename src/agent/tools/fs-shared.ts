@@ -77,6 +77,7 @@ const SENSITIVE_HOME_PATHS = [
 	".config/chromium",
 	".config/BraveSoftware",
 	".config/microsoft-edge",
+	".config/csu-canvas",
 	"AppData/Local/Google/Chrome",
 	"AppData/Local/BraveSoftware",
 	"AppData/Local/Microsoft/Edge",

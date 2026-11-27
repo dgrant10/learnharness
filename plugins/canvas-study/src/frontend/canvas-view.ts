@@ -6,21 +6,21 @@ import type {
   PluginWidgetHandle,
 } from "learnharness-plugin-api";
 import {
-  DEFAULT_CANVAS_SETTINGS,
+  DEFAULT_CANVAS_STUDY_SETTINGS,
   type CanvasPluginState,
   type CourseSummary,
   type ExamSummary,
   type SyncExamResult,
-  type SyncProgressNotification,
-} from "./api-types.ts";
+  type SyncProgressEvent,
+} from "../shared/contracts.ts";
 import { openAuthDialog } from "./auth-dialog.ts";
 
 export interface CanvasViewController {
   getState(): CanvasPluginState | null;
-  getProgress(): SyncProgressNotification | null;
+  getProgress(): SyncProgressEvent | null;
   clearProgress(): void;
   subscribe(
-    listener: (state: CanvasPluginState | null, progress: SyncProgressNotification | null) => void,
+    listener: (state: CanvasPluginState | null, progress: SyncProgressEvent | null) => void,
     signal: AbortSignal,
   ): void;
   refresh(force?: boolean): Promise<CanvasPluginState>;
@@ -181,7 +181,7 @@ export function mountCanvasView(
   if (viewScope.signal.aborted) return viewScope.dispose;
 
   let state: CanvasPluginState | null = controller?.getState() ?? null;
-  let progress: SyncProgressNotification | null = controller?.getProgress() ?? null;
+  let progress: SyncProgressEvent | null = controller?.getProgress() ?? null;
   let localError: string | null = null;
   let selectedCourseId: number | undefined = state?.selectedCourseId ?? state?.courses[0]?.id;
   let activeBrief: BriefTarget | null = null;
@@ -391,7 +391,7 @@ export function mountCanvasView(
     variant: "outline",
     onClick: () => {
       openAuthDialog(ctx, viewScope.signal, {
-        baseUrl: state?.auth.baseUrl ?? state?.settings.baseUrl ?? DEFAULT_CANVAS_SETTINGS.baseUrl,
+        baseUrl: state?.auth.baseUrl ?? state?.settings.baseUrl ?? DEFAULT_CANVAS_STUDY_SETTINGS.baseUrl,
         configFile: state?.auth.configFile,
         onConfigured: next => {
           localError = null;

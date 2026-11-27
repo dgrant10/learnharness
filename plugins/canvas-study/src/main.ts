@@ -4,11 +4,11 @@ import type {
   PluginWidgetHandle,
 } from "learnharness-plugin-api";
 import {
-  DEFAULT_CANVAS_SETTINGS,
+  DEFAULT_CANVAS_STUDY_SETTINGS,
   type CanvasPluginState,
   type CanvasStudySettings,
-  type SyncProgressNotification,
-} from "./frontend/api-types.ts";
+  type SyncProgressEvent,
+} from "./shared/contracts.ts";
 import { mountCanvasView, type CanvasViewController } from "./frontend/canvas-view.ts";
 import { mountCanvasToolCard } from "./frontend/tool-card.ts";
 
@@ -26,9 +26,9 @@ function isCanvasPluginState(value: unknown): value is CanvasPluginState {
   );
 }
 
-function isSyncProgress(value: unknown): value is SyncProgressNotification {
+function isSyncProgress(value: unknown): value is SyncProgressEvent {
   if (value === null || typeof value !== "object") return false;
-  const candidate = value as Partial<SyncProgressNotification>;
+  const candidate = value as Partial<SyncProgressEvent>;
   return (
     typeof candidate.courseId === "number" &&
     typeof candidate.examQuery === "string" &&
@@ -123,11 +123,11 @@ export function activate(ctx: PluginFrontendContext): () => void {
 
   let disposed = false;
   let state: CanvasPluginState | null = null;
-  let progress: SyncProgressNotification | null = null;
+  let progress: SyncProgressEvent | null = null;
   let refreshing: Promise<CanvasPluginState> | null = null;
   let refreshAgain = false;
   const listeners = new Set<
-    (nextState: CanvasPluginState | null, nextProgress: SyncProgressNotification | null) => void
+    (nextState: CanvasPluginState | null, nextProgress: SyncProgressEvent | null) => void
   >();
   const cleanups: Array<() => void> = [];
   let settingsHandle: PluginWidgetHandle<PluginSettingsSchema> | null = null;
@@ -223,7 +223,7 @@ export function activate(ctx: PluginFrontendContext): () => void {
   );
 
   settingsHandle = ctx.registerSettings(
-    buildSettingsSchema(DEFAULT_CANVAS_SETTINGS, saveSetting),
+    buildSettingsSchema(DEFAULT_CANVAS_STUDY_SETTINGS, saveSetting),
   );
   cleanups.push(() => {
     settingsHandle?.dispose();

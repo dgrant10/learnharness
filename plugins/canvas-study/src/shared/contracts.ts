@@ -77,6 +77,12 @@ export interface SyncExamResult {
   offlineUsed: boolean;
 }
 
+export interface SyncProgressEvent {
+  courseId: number;
+  examQuery: string;
+  message: string;
+}
+
 export interface CanvasPluginState {
   revision: number;
   settings: CanvasStudySettings;
@@ -84,12 +90,6 @@ export interface CanvasPluginState {
   courses: CourseSummary[];
   selectedCourseId?: number;
   examsByCourse: Record<string, ExamSummary[]>;
-  syncing?: { courseId: number; examQuery: string; message: string } | null;
+  syncing?: SyncProgressEvent | null;
   lastError?: string | null;
-}
-
-export interface SyncProgressEvent {
-  courseId: number;
-  examQuery: string;
-  message: string;
 }

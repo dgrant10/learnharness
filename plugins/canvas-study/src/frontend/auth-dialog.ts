@@ -3,7 +3,7 @@ import type {
   PluginFrontendContext,
   PluginWidgetHandle,
 } from "learnharness-plugin-api";
-import type { CanvasPluginState } from "./api-types.ts";
+import type { CanvasPluginState } from "../shared/contracts.ts";
 
 export interface AuthDialogOptions {
   baseUrl: string;

@@ -15,7 +15,7 @@ import type {
 import type {
   CanvasPluginState,
   SyncExamResult,
-} from "../src/frontend/api-types.ts";
+} from "../src/shared/contracts.ts";
 import { mountCanvasToolCard } from "../src/frontend/tool-card.ts";
 import { activate } from "../src/main.ts";
 

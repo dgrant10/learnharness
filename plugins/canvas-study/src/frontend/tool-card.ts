@@ -1,5 +1,5 @@
 import type { PluginToolRenderProps } from "learnharness-plugin-api";
-import type { SyncExamResult } from "./api-types.ts";
+import type { SyncExamResult } from "../shared/contracts.ts";
 
 function el<K extends keyof HTMLElementTagNameMap>(
   doc: Document,

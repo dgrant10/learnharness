@@ -139,6 +139,36 @@ export function loadLocalCourseBundle(courseDir: string): CourseBundle {
   };
 }
 
+function normalizeCourseText(str: string): string {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function matchesCourseQuery(
+  course: { id: number; course_code?: string; name?: string },
+  query: string | number,
+): boolean {
+  const cleaned = String(query ?? "").trim();
+  if (!cleaned) return false;
+  if (String(course.id) === cleaned) return true;
+  const lower = cleaned.toLowerCase();
+  const code = String(course.course_code || "");
+  const name = String(course.name || "");
+  if (code.toLowerCase().includes(lower) || name.toLowerCase().includes(lower)) return true;
+
+  const normQuery = normalizeCourseText(cleaned);
+  if (!normQuery) return false;
+  const normHaystack = normalizeCourseText(`${code} ${name}`);
+  if (normHaystack.includes(normQuery)) return true;
+  const compactQuery = normQuery.replace(/\s+/g, "");
+  const compactHaystack = normHaystack.replace(/\s+/g, "");
+  if (compactQuery && compactHaystack.includes(compactQuery)) return true;
+  const tokens = normQuery.split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((t) => normHaystack.includes(t));
+}
+
 export function matchCourseFromList<T extends { id: number; course_code?: string; name?: string }>(
   courses: T[],
   query: string | number,
@@ -151,6 +181,7 @@ export function matchCourseFromList<T extends { id: number; course_code?: string
     courses.find((c) => c.course_code && c.course_code.toLowerCase() === lower) ??
     courses.find((c) => c.course_code && c.course_code.toLowerCase().includes(lower)) ??
     courses.find((c) => c.name && c.name.toLowerCase().includes(lower)) ??
+    courses.find((c) => matchesCourseQuery(c, cleaned)) ??
     null
   );
 }

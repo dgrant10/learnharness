@@ -143,11 +143,11 @@ describe("skillProgress (Verified)", () => {
 		assert.equal(skillProgress("s", [...firstTry, row("2026-12-08", "solved")], ["2026-12-05", "2026-12-08"]).status, "learning");
 		assert.equal(skillProgress("s", [...firstTry, row("2026-12-09", "solved")], ["2026-12-05", "2026-12-08"]).status, "verified");
 	});
-	it("a re-teach after verification clears it until a later clean solve", () => {
+	it("a re-teach after verification preserves it", () => {
 		const verified = [row("2026-12-06", "movedOn"), row("2026-12-07", "solved")];
 		assert.equal(skillProgress("s", verified, ["2026-12-05"]).status, "verified");
-		assert.equal(skillProgress("s", verified, ["2026-12-05", "2026-12-08"]).status, "reopened");
-		assert.equal(skillProgress("s", [...verified, row("2026-12-08", "solved")], ["2026-12-05", "2026-12-08"]).status, "reopened", "same day as the re-teach");
+		assert.equal(skillProgress("s", verified, ["2026-12-05", "2026-12-08"]).status, "verified");
+		assert.equal(skillProgress("s", [...verified, row("2026-12-08", "solved")], ["2026-12-05", "2026-12-08"]).status, "verified", "same day as the re-teach");
 		assert.equal(skillProgress("s", [...verified, row("2026-12-09", "solved")], ["2026-12-05", "2026-12-08"]).status, "verified");
 	});
 	it("dismissals neither verify nor reopen", () => {

@@ -98,6 +98,7 @@ import { PluginProblemSubmitted } from "./plugin-problem-submitted";
 import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
+import { StudyBlockNavigation } from "@/components/study-block-navigation";
 import { TopBar } from "@/components/top-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
@@ -268,6 +269,7 @@ export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
  */
 export function Chat({
 	chatId,
+	studyGoalBlock = false,
 	title,
 	initialMessages,
 	initialError,
@@ -278,6 +280,7 @@ export function Chat({
 	kind = "teach",
 }: {
 	chatId: string;
+	studyGoalBlock?: boolean;
 	title: string;
 	initialMessages: LhMessage[];
 	/** Memory-only settlement notice supplied on reopening. */
@@ -1775,6 +1778,7 @@ export function Chat({
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
+					{studyGoalBlock && <StudyBlockNavigation chatId={chatId} />}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 

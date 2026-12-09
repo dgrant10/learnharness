@@ -2,7 +2,7 @@ import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AUTH_FILE } from "../../../config.ts";
+import { AUTH_FILE, STUDY_GOALS_DIR, STUDY_REHEARSALS_SUBDIR } from "../../../config.ts";
 import { comparisonPath, guardSourcePath, isWithin, realSourcePath as realOrMissing, resolvePolicy, type ResolvedFileAccessPolicy } from "./file-access.ts";
 
 /**
@@ -109,6 +109,8 @@ const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credenti
 const CREDENTIAL_TEMP = /^(?:\.auth\.json\.tmp-\d+|(?:chatgpt|github-copilot|xai)-credentials\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 const ATOMIC_TEMP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const privateRehearsals = path.join(/* turbopackIgnore: true */ STUDY_GOALS_DIR, STUDY_REHEARSALS_SUBDIR);
+
 function credentialFiles(authFile: string): string[] {
 	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
 }
@@ -128,7 +130,7 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
  *  other learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
-	return ENV_FILE.test(path.basename(file)) || hasAnswerKeySegment(file) ||
+	return ENV_FILE.test(path.basename(file)) || hasAnswerKeySegment(file) || isWithin(file, privateRehearsals) ||
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile)));
@@ -177,8 +179,9 @@ export function sensitiveHomeLocations(
 function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 	const homeRoots = sensitiveHomeLocations(home).map(protectedRealPath);
 	const files = credentialFiles(AUTH_FILE).map(protectedRealPath);
+	const rehearsalRoot = protectedRealPath(privateRehearsals);
 	const credentialDir = protectedRealPath(path.dirname(AUTH_FILE));
-	return (absolute) => isSensitivePath(absolute, home) ||
+	return (absolute) => isSensitivePath(absolute, home) || isWithin(absolute, rehearsalRoot) ||
 		homeRoots.some((p) => isWithin(absolute, p, true)) ||
 		files.some((p) => isWithin(absolute, p)) || isCredentialTemp(absolute, credentialDir, path.basename(comparisonPath(AUTH_FILE)));
 }

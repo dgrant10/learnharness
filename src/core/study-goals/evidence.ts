@@ -40,7 +40,7 @@ interface Active {
 export function evidenceFromPracticeChat(
 	chatId: string,
 	messages: readonly LhMessage[],
-	activity: Pick<StudyActivity, "goalId" | "skillId" | "type" | "tz">,
+	activity: Pick<StudyActivity, "goalId" | "skillId" | "type" | "tz" | "recheck">,
 	dayStartHour = 4,
 ): StudyEvidence[] {
 	const clean = new Set<string>();
@@ -56,6 +56,7 @@ export function evidenceFromPracticeChat(
 		seen.add(attemptId);
 		out.push({
 			attemptId, goalId: activity.goalId, skillId: activity.skillId, activityType: activity.type,
+			...(activity.recheck ? { recheck: true } : {}),
 			firstAttempt: outcome === "dismissed" ? false : firstAttempt,
 			aided: (rung !== null && rung !== undefined) || outcome === "solvedWithHints",
 			outcome, localDate: logicalDate(at, activity.tz, dayStartHour), tz: activity.tz,

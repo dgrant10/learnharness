@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as NodeReadableStream } from "node:stream/web";
 import type { CanvasAuthStatus } from "../shared/contracts.ts";
@@ -356,6 +356,8 @@ export interface CanvasClientOptions {
   fetchImpl?: FetchLike;
   maxRetries?: number;
   retryBaseDelayMs?: number;
+  /** Per-request limit: whole request for API calls, time to response headers for downloads. Default 30 s. */
+  requestTimeoutMs?: number;
 }
 
 export interface SafeResult<T> {
@@ -396,6 +398,9 @@ export class CanvasClient {
   private readonly fetchImpl: FetchLike;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
+  private readonly requestTimeoutMs: number;
+  /** The deadline of each in-flight API response, so a stalled body maps to the same timeout error. */
+  private readonly deadlines = new WeakMap<Response, AbortSignal>();
 
   constructor(options: CanvasClientOptions = {}) {
     const cfg = loadConfig(options.configFile);
@@ -408,6 +413,7 @@ export class CanvasClient {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.maxRetries = options.maxRetries ?? 3;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 300;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
 
     if (!this.token && !this.cookie) {
       throw new CanvasAuthExpiredError(
@@ -458,6 +464,41 @@ export class CanvasClient {
     return url.toString();
   }
 
+  /** One fetch with a deadline. `headersOnly` releases the timer once headers arrive, so a large download may keep streaming. */
+  private async fetchTimed(url: string, init: RequestInit, endpoint: string, headersOnly = false): Promise<Response> {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), this.requestTimeoutMs);
+    timer.unref?.();
+    const signal = init.signal ? AbortSignal.any([init.signal, deadline.signal]) : deadline.signal;
+    try {
+      const res = await this.fetchImpl(url, { ...init, signal });
+      if (headersOnly) clearTimeout(timer);
+      else this.deadlines.set(res, deadline.signal);
+      return res;
+    } catch (err) {
+      if (deadline.signal.aborted && !init.signal?.aborted) {
+        throw this.timeoutError(endpoint);
+      }
+      throw err;
+    } finally {
+      if (headersOnly) clearTimeout(timer);
+    }
+  }
+
+  private timeoutError(endpoint: string): CanvasApiError {
+    return new CanvasApiError(`Canvas timed out after ${Math.round(this.requestTimeoutMs / 1000)}s on ${endpoint}`, 504, endpoint);
+  }
+
+  /** Reads a response body; a stall past the request deadline is the timeout error, not a raw abort. */
+  private async readText(res: Response, endpoint: string, signal?: AbortSignal): Promise<string> {
+    try {
+      return await res.text();
+    } catch (err) {
+      if (this.deadlines.get(res)?.aborted && !signal?.aborted) throw this.timeoutError(endpoint);
+      throw err;
+    }
+  }
+
   private async fetchJsonResponse(url: string, endpoint: string, signal?: AbortSignal): Promise<Response> {
     const baseHost = new URL(this.baseUrl).hostname;
 
@@ -466,11 +507,11 @@ export class CanvasClient {
       let res: Response | null = null;
 
       for (let hop = 0; hop < 4; hop += 1) {
-        res = await this.fetchImpl(currentUrl, {
+        res = await this.fetchTimed(currentUrl, {
           headers: this.getAuthHeaders(true),
           redirect: "manual",
           signal,
-        });
+        }, endpoint);
 
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get("location");
@@ -499,7 +540,7 @@ export class CanvasClient {
 
       const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
       if (contentType.includes("text/html")) {
-        const snippet = (await res.text()).slice(0, 400);
+        const snippet = (await this.readText(res, endpoint, signal)).slice(0, 400);
         if (
           res.status === 403 ||
           /login|saml|shibboleth|instructure|sign\s*in|csrf/i.test(snippet)
@@ -535,7 +576,7 @@ export class CanvasClient {
   ): Promise<T> {
     const url = this.buildUrl(endpoint, params);
     const res = await this.fetchJsonResponse(url, endpoint, signal);
-    const text = await res.text();
+    const text = await this.readText(res, endpoint, signal);
     if (!res.ok) {
       throw new CanvasApiError(
         `Canvas API ${res.status} ${res.statusText} on ${endpoint}: ${text.slice(0, 300)}`,
@@ -560,7 +601,7 @@ export class CanvasClient {
     while (nextUrl && page < maxPages) {
       page += 1;
       const res = await this.fetchJsonResponse(nextUrl, endpoint, signal);
-      const text = await res.text();
+      const text = await this.readText(res, endpoint, signal);
       if (!res.ok) {
         throw new CanvasApiError(
           `Canvas API ${res.status} ${res.statusText} on ${endpoint}: ${text.slice(0, 300)}`,
@@ -674,13 +715,13 @@ export class CanvasClient {
           targetHost.endsWith(".instructure.com") ||
           targetHost.endsWith(".colostate.edu");
 
-        res = await this.fetchImpl(currentUrl, {
+        res = await this.fetchTimed(currentUrl, {
           headers: isCanvasHost
             ? this.getAuthHeaders(false)
             : { "User-Agent": "LearnHarness-Canvas-Study/1.0" },
           redirect: "manual",
           signal,
-        });
+        }, "file download", true);
 
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get("location");
@@ -717,10 +758,30 @@ export class CanvasClient {
     }
 
     const tmpPath = `${destPath}.part`;
-    await pipeline(
-      Readable.fromWeb(res.body as unknown as NodeReadableStream<Uint8Array>),
-      fs.createWriteStream(tmpPath),
-    );
+    // A download may be large, but it must keep moving: no bytes for a full timeout is a stall.
+    const idle = new AbortController();
+    const idleMs = this.requestTimeoutMs;
+    let idleTimer = setTimeout(() => idle.abort(), idleMs);
+    const watchdog = new Transform({
+      transform(chunk, _encoding, callback) {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => idle.abort(), idleMs);
+        callback(null, chunk);
+      },
+    });
+    try {
+      await pipeline(
+        Readable.fromWeb(res.body as unknown as NodeReadableStream<Uint8Array>),
+        watchdog,
+        fs.createWriteStream(tmpPath),
+        { signal: idle.signal },
+      );
+    } catch (err) {
+      if (idle.signal.aborted && !signal?.aborted) throw this.timeoutError("file download");
+      throw err;
+    } finally {
+      clearTimeout(idleTimer);
+    }
     fs.renameSync(tmpPath, destPath);
     const stat = fs.statSync(destPath);
     return { status: "downloaded", destPath, size: stat.size };

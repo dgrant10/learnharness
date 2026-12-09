@@ -63,6 +63,7 @@ import {
 	type StudySourceKind,
 	type TodayQueue,
 } from "../core/study-goals/index.ts";
+import { FAILURE_MESSAGES, FAILURE_STATUS, classifyFailure } from "../core/failure-messages.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { proposeExamScope, type ProposerSource } from "../agent/subagents/goal-proposer.ts";
 import { takeRecoveryNotices } from "../store/delete-journal.ts";
@@ -112,6 +113,21 @@ export interface StudyGoalsDeps {
 	/** Resolve a learner path through the file-access policy, or throw. */
 	resolveLearnerPath(p: string): string;
 	onUsage?(usage: Usage, model: string): void;
+	/** How long the proposer may run before it is aborted (default 60 s). */
+	proposerTimeoutMs?: number;
+}
+
+/** The proposer is a cheap-slot call; a stalled provider must not hold the request open. */
+export const PROPOSER_TIMEOUT_MS = 60_000;
+
+/** Shown on Today while a practice session's progress could not be saved; cleared when a read retries it. */
+export const EVIDENCE_CAPTURE_WARNING = "Couldn't save progress from a practice session. It will be retried the next time Today loads.";
+
+/** A classified provider failure (timeout, rate limit, network, auth) as a short, detail-free StudyGoalsError. Anything else passes through. */
+export function asLearnerFailure(err: unknown): unknown {
+	if (err instanceof StudyGoalsError || (err instanceof Error && err.name === "AbortError")) return err;
+	const kind = classifyFailure(err);
+	return kind ? new StudyGoalsError(FAILURE_MESSAGES[kind], FAILURE_STATUS[kind], `provider_${kind.replace("-", "_")}`) : err;
 }
 
 export interface IntakeFile {
@@ -133,6 +149,8 @@ export interface TodayView {
 	progress: GoalProgress[];
 	settings: StudySettings;
 	sources: StudySource[];
+	/** Short notices for the learner, e.g. a failed evidence capture awaiting retry. */
+	warnings: string[];
 	/** One-time notices; shown once, then gone. */
 	notices: string[];
 	rehearsals: Record<string, { available: boolean; inProgress: boolean; score?: number }>;
@@ -235,6 +253,8 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		return rows;
 	}
 
+	/** Chats whose evidence could not be saved on the last attempt; each Today read retries them. */
+	const captureFailures = new Set<string>();
 	const rehearsalStarts = new Map<string, Promise<StoredRehearsal>>();
 	const rehearsalSubmits = new Map<string, Promise<StoredRehearsal>>();
 	const getEngine = async () => {
@@ -506,7 +526,18 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const engine = await deps.proposerEngine();
 			if ("refused" in engine) throw engine.refused;
 			const inputs: ProposerSource[] = known.map((s) => ({ id: s.id, name: s.name, text: store.readSourceText(s.id) ?? "" }));
-			const { raw, model } = await proposeExamScope({ engine, sources: inputs, signal, onUsage: deps.onUsage });
+			const deadline = new AbortController();
+			const timer = setTimeout(() => deadline.abort(), deps.proposerTimeoutMs ?? PROPOSER_TIMEOUT_MS);
+			let result: Awaited<ReturnType<typeof proposeExamScope>>;
+			try {
+				result = await proposeExamScope({ engine, sources: inputs, signal: signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal, onUsage: deps.onUsage });
+			} catch (err) {
+				if (deadline.signal.aborted && !signal?.aborted) throw new StudyGoalsError(FAILURE_MESSAGES.timeout, FAILURE_STATUS.timeout, "provider_timeout");
+				throw asLearnerFailure(err);
+			} finally {
+				clearTimeout(timer);
+			}
+			const { raw, model } = result;
 			if (!eligibleIds(store.read(), ids)) {
 				throw new StudyGoalsError("Source selection changed. Propose the exam plan again.", 409);
 			}
@@ -637,14 +668,31 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					});
 				}
 			}
-			return store.appendEvidence(evidence);
+			const added = store.appendEvidence(evidence);
+			captureFailures.delete(chatId);
+			return added;
+		},
+
+		/** A settle-time capture failed: show the Today warning until a read saves it. */
+		noteCaptureFailure(chatId: string): void {
+			captureFailures.add(chatId);
 		},
 
 		reconcileAll(): StudyEvidence[] {
 			adoptOrphanChats();
 			const record = store.read();
 			const ids = new Set([...record.activities.map((a) => a.chatId).filter((id): id is string => !!id), ...record.historical.map((h) => h.chatId)]);
-			return [...ids].flatMap((id) => service.reconcileChat(id));
+			// One chat's failure must not hide the rest or fail the Today read: it is
+			// remembered (a warning) and retried on the next read.
+			return [...ids].flatMap((id) => {
+				try {
+					return service.reconcileChat(id);
+				} catch (err) {
+					captureFailures.add(id);
+					console.error(`[study-goals] evidence capture failed for ${id}:`, err);
+					return [];
+				}
+			});
 		},
 
 		today(now: number, tz: string): TodayView {
@@ -663,6 +711,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				progress: record.goals.map((g) => goalProgress(record, evidence, g, now)),
 				settings: record.settings,
 				sources: record.sources,
+				warnings: captureFailures.size ? [EVIDENCE_CAPTURE_WARNING] : [],
 				notices: deps.takeNotices?.() ?? [],
 			};
 		},
@@ -816,7 +865,7 @@ export function studyGoalsService(): StudyGoalsService {
 }
 
 /** The two chat-lifecycle hooks, over an injectable service (test seam). */
-export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLinked" | "reconcileChat">, log: (...args: unknown[]) => void = console.error) {
+export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLinked" | "reconcileChat"> & Partial<Pick<StudyGoalsService, "noteCaptureFailure">>, log: (...args: unknown[]) => void = console.error) {
 	const loggedFailures = new Set<string>();
 	return {
 		/** Post-settle: never throws, never touches routing or prompts. Unlinked
@@ -826,7 +875,12 @@ export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLi
 			try {
 				const s = service();
 				if (!s.isLinked(chatId)) return;
-				s.reconcileChat(chatId);
+				try {
+					s.reconcileChat(chatId);
+				} catch (err) {
+					s.noteCaptureFailure?.(chatId);
+					throw err;
+				}
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				if (loggedFailures.has(message)) return;
@@ -871,6 +925,11 @@ export function studyGoalsErrorResponse(err: unknown): Response {
 	}
 	if (err instanceof Error && err.name === "StudyGoalsVersionError") return Response.json({ error: err.message }, { status: 409 });
 	if (err instanceof Error && err.name === "AbortError") return Response.json({ error: "Cancelled" }, { status: 499 });
+	const kind = classifyFailure(err);
+	if (kind) {
+		console.error(`[study-goals] request failed (${kind}):`, err);
+		return Response.json({ error: FAILURE_MESSAGES[kind], code: `provider_${kind.replace("-", "_")}` }, { status: FAILURE_STATUS[kind] });
+	}
 	console.error("[study-goals] request failed:", err);
 	return Response.json({ error: err instanceof Error ? err.message : "Study goals request failed" }, { status: 500 });
 }

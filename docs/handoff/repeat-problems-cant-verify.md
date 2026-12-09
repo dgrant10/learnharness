@@ -36,3 +36,10 @@ of a problem can never grant Verified.
 a new id does not verify; a different statement on a later day does; a repeat on
 a later day still does not; v2 row without fingerprint is not fresh; legacy
 Verified is kept; a legacy row after a v2 row is not the fresh solve.
+
+## Pre-upgrade backup (PR 6, now merged)
+
+`src/store/study-goals.ts` already passes `versionOf` for `goals.json` and
+`evidence.json`, so PR 6's `before-<date>-v1` snapshot is written before the first
+v2 write of each file. `tests/study-goals-upgrade-backup.test.ts` pins this: both
+files keep an exact v1 copy, and no second upgrade copy is made at v2.

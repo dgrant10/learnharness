@@ -49,9 +49,9 @@ never stored. Study Goals no longer backs up on read.
 
 **Deletes are real.** Deleting a chat or its jobs removes that record's
 `.backups` folder and its `.corrupt-*` copies and restore markers. Deleting
-sources and purging ledgers rewrite an aggregate file, so all old backups and
-corrupt copies of it are dropped and one clean backup is seeded from the new
-text. Evidence is intentionally untouched: it outlives chats by design.
+sources and purging ledgers rewrite an aggregate file, so all old backups of
+it are dropped and one clean backup is seeded from the new text (its damaged
+copies are kept; see store-recovery-followup.md). Evidence is intentionally untouched: it outlives chats by design.
 Study Goals has no goal-delete path today; when one is added it must call
 `replaceStoredCopies` for `goals.json`.
 

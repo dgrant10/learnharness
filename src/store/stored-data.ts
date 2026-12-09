@@ -143,9 +143,10 @@ function parses(text: string | undefined, parse: (text: string) => unknown): boo
 /** Make a delete real: remove every backup and quarantined copy of `file`.
  *  Call it after the delete lands (and after any rewrite that removes content
  *  from an aggregate file), or the deleted bytes outlive the delete. */
-export function purgeStoredCopies(file: string): void {
+export function purgeStoredCopies(file: string, options: { keepDamaged?: boolean } = {}): void {
 	fs.rmSync(backupDir(file), { recursive: true, force: true });
 	try { fs.rmdirSync(path.dirname(backupDir(file))); } catch { /* other stores still have backups here */ }
+	if (options.keepDamaged) return;
 	const dir = path.dirname(file);
 	const prefix = path.basename(file) + QUARANTINE;
 	for (const name of namesIn(dir)) {
@@ -154,9 +155,11 @@ export function purgeStoredCopies(file: string): void {
 }
 
 /** After a rewrite that removed content from an aggregate file: drop every old
- *  copy, then seed one backup from the new, already-clean text. */
+ *  backup, then seed one from the new, already-clean text. Damaged copies are
+ *  kept: they are unparseable, may hold the only copy of newer data from
+ *  unrelated records, and cannot be scrubbed reliably. The banner says so. */
 export function replaceStoredCopies(file: string, cleanText: string): void {
-	purgeStoredCopies(file);
+	purgeStoredCopies(file, { keepDamaged: true });
 	backupStoredFile(file, cleanText);
 }
 
@@ -188,4 +191,28 @@ export function prepareStoredWrite(file: string, parse: (text: string) => unknow
 		if (!options.bestEffort) throw error;
 		console.error(`[store] could not back up ${file} before writing:`, error);
 	}
+}
+
+/** True when `file` is missing and its newest damaged copy was never recovered:
+ *  every read throws StoredDataCorruptError until someone resets it. */
+export function hasUnrecoveredDamage(file: string): boolean {
+	return unrecoveredQuarantine(file) !== undefined;
+}
+
+function unrecoveredQuarantine(file: string): string | undefined {
+	if (fs.lstatSync(file, { throwIfNoEntry: false })) return undefined;
+	const dir = path.dirname(file);
+	const names = namesIn(dir);
+	const latest = names.filter(name => name.startsWith(path.basename(file) + QUARANTINE) && RECOVERY_NAME.test(name)).sort().at(-1);
+	return latest && !names.includes(latest + ".restored") ? path.join(dir, latest) : undefined;
+}
+
+/** The owner chose to start over: mark the damage handled so the missing file
+ *  reads as absent (defaults). The damaged copy is kept untouched. */
+export function resetDamagedStore(file: string): boolean {
+	const quarantine = unrecoveredQuarantine(file);
+	if (!quarantine) return false;
+	writeFileAtomicSync(quarantine + ".restored", "", { mode: 0o600 });
+	console.warn(`[store] reset ${file} to defaults at the owner's request; kept ${quarantine}`);
+	return true;
 }

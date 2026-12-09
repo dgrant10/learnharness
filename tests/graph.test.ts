@@ -707,7 +707,7 @@ describe("the merger (mergeFindings)", () => {
 // ─── store primitives ────────────────────────────────────────────────────────
 
 describe("graph ledger store", () => {
-	it("round-trips lines and skips corrupt / foreign-shaped lines (strict reads)", () => {
+	it("quarantines damaged ledgers and restores a complete backup", () => {
 		const node = {
 			id: "n_storetest",
 			name: "Store test",
@@ -717,8 +717,9 @@ describe("graph ledger store", () => {
 			provenance: [{ chatId: "chat_c", messageId: "m1" }],
 		};
 		graphStore.appendNode(node);
+		graphStore.appendNode(node); // keep a complete copy before the second append
 		// A torn append and a pre-name-pivot node (old schema: description, no
-		// name) — both skipped by the strict guard.
+		// name) — the complete damaged file is quarantined.
 		fs.appendFileSync(
 			LEDGER_FILES.nodes,
 			`{not json}\n${JSON.stringify({ id: "legacy", statement: "Legacy shape", description: "Old schema.", aliases: [], createdAt: "2026-08-22T00:00:00.000Z", provenance: [] })}\n`,

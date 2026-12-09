@@ -65,6 +65,7 @@ export interface ServerEvents {
     "plugins-changed": {
         communityEnabled?: boolean;
     };
+    "store-damage": Record<string, never>;
     "plugin-message": {
         pluginId: string;
         topic: string;
@@ -94,6 +95,7 @@ export interface ServerEvents {
 - ["side-chats-changed".chatId](#serverevents-side-chats-changedchatid)
 - ["plugins-changed"](#serverevents-plugins-changed)
 - ["plugins-changed".communityEnabled](#serverevents-plugins-changedcommunityenabled)
+- ["store-damage"](#serverevents-store-damage)
 - ["plugin-message"](#serverevents-plugin-message)
 - ["plugin-message".pluginId](#serverevents-plugin-messagepluginid)
 - ["plugin-message".topic](#serverevents-plugin-messagetopic)
@@ -257,6 +259,12 @@ Explicit false fences community execution before any refetch.
 
 ```ts
 communityEnabled?: boolean;
+```
+
+### ServerEvents "store-damage"
+
+```ts
+"store-damage": Record<string, never>;
 ```
 
 ### ServerEvents "plugin-message"

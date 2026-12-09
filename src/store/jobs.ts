@@ -17,6 +17,7 @@ import type { JobStore } from "../core/ports.ts";
 import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { prepareStoredWrite, purgeStoredCopies, readStoredJson, StoredDataCorruptError } from "./stored-data.ts";
 
 /** Background jobs (data/jobs). Not in config.ts PATHS (orchestrator-owned). */
 const JOBS_DIR = path.join(/* turbopackIgnore: true */ PATHS.data, "jobs");
@@ -32,14 +33,11 @@ function jobFile(id: string): string {
  * cannot grant plugin-kind jobs permission to fall back in place. */
 function writeJob(record: JobRecord): void {
 	const strict = record.kind === "plugin" || record.plugin !== undefined;
+	prepareStoredWrite(jobFile(record.id), JSON.parse, { bestEffort: true });
 	writeFileAtomicSync(jobFile(record.id), JSON.stringify(record, null, "\t"), {
 		allowInPlaceFallback: !strict,
 		...(strict ? { mode: 0o600 } : {}),
 	});
-	if (strict && process.platform !== "win32") {
-		const directory = fs.openSync(JOBS_DIR, "r");
-		try { fs.fsyncSync(directory); } finally { fs.closeSync(directory); }
-	}
 }
 
 /** Writes announce on the events channel AFTER the write lands (the
@@ -67,11 +65,7 @@ function createJob(init: CreateJobInit): JobRecord {
 }
 
 function getJob(id: string): JobRecord | null {
-	try {
-		return JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ jobFile(id), "utf-8")) as JobRecord;
-	} catch {
-		return null;
-	}
+	return (readStoredJson(jobFile(id)) as JobRecord | undefined) ?? null;
 }
 
 /** Merge a partial patch into the record (identity fields are immutable).
@@ -96,7 +90,13 @@ function listJobs(chatId: string): JobRecord[] {
 		return fs
 			.readdirSync(/* turbopackIgnore: true */ JOBS_DIR)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => getJob(f.slice(0, -5)))
+			.map((f) => {
+				try { return getJob(f.slice(0, -5)); }
+				catch (error) {
+					if (error instanceof StoredDataCorruptError) return null;
+					throw error;
+				}
+			})
 			.filter((j): j is JobRecord => j !== null && j.chatId === chatId)
 			.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 	} catch {
@@ -119,6 +119,7 @@ function deleteJobsForChat(chatId: string): number {
 		try {
 			fs.unlinkSync(jobFile(job.id));
 			removeLeftoverTemps(jobFile(job.id));
+			purgeStoredCopies(jobFile(job.id));
 			removed++;
 		} catch {
 			/* already gone — the count is best-effort truth */

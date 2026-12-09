@@ -2,6 +2,17 @@
  * must not prevent access to existing learning data or teaching/practice. */
 export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
+		if (process.env.NEXT_PHASE !== "phase-production-build") {
+			const { lockDataDirectory } = await import("./src/store/data-directory-lock.ts");
+			const { PATHS } = await import("./config.ts");
+			try {
+				lockDataDirectory(PATHS.data);
+			} catch (error) {
+				// Next logs instrumentation errors but can keep its listener alive.
+				console.error(error instanceof Error ? error.message : error);
+				process.exit(1);
+			}
+		}
 		const { initializeModelCatalog } = await import("./src/server/remote-model-catalog.ts");
 		initializeModelCatalog();
 		const { initializePlugins } = await import("./src/server/plugins.ts");

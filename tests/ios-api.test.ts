@@ -75,6 +75,18 @@ test("SSE emits only text deltas and a fixed error for live or settled failures"
 	assert.match(await settledTurnResponse(chatId).text(), /fixture-private-detail/);
 });
 
+test("SSE streams send_to_user prose as text and no other tool input", () => {
+	const project = iosTurnProjector();
+	const update = (type: string, message: string) => ({
+		type, message: { role: "assistant", stopReason: "toolUse", content: [
+			{ type: "toolCall", id: "a", name: "send_to_user", arguments: { message } },
+			{ type: "toolCall", id: "b", name: "read", arguments: { path: sensitive, message: sensitive } },
+		] },
+	}) as unknown as TurnWireEvent;
+	assert.deepEqual(project(update("message_update", "Compare")), { type: "text_delta", text: "Compare" });
+	assert.deepEqual(project(update("message_end", "Compare FIFO.")), { type: "text_delta", text: " FIFO." });
+});
+
 test("HTTP errors and provider logs mask details for remote requests and preserve local detail", async (t) => {
 	const previous = process.env.LH_TAILSCALE_ACCESS;
 	process.env.LH_TAILSCALE_ACCESS = "1";

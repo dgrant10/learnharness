@@ -116,7 +116,7 @@ export function iosTurnProjector() {
 		if ((event.type !== "message_update" && event.type !== "message_end") || event.message.role !== "assistant") return;
 		const message = event.message;
 		if (message.stopReason === "error") return;
-		const current = message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n\n");
+		const current = userFacingTextOf(message.content).join("\n\n");
 		const suffix = current.startsWith(emitted) ? current.slice(emitted.length) : "";
 		const text = suffix && betweenMessages && !emitted ? `\n\n${suffix}` : suffix;
 		if (suffix) emitted = current;

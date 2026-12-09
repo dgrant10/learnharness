@@ -65,7 +65,7 @@ Example chat projection.
 }
 ```
 
-Messages contain the visible text and its role in server order. While `turnInFlight` is true, attach to the stream. Optional `turnError` contains a fixed failure message. `POST /api/chat` accepts only `chatId` and an input object containing `type: "text"` and a nonempty `text` string.
+The chat, send and stream routes serve only chats launched by a study block. Any other chat ID, including an older chat mapped onto a skill, returns `404`. A block left before any learner work releases its chat. Messages contain the visible text and its role in server order. Source quotes, names and locators in a stored opening prompt are left out. While `turnInFlight` is true, attach to the stream. Optional `turnError` contains a fixed failure message. `POST /api/chat` accepts only `chatId` and an input object containing `type: "text"` and a nonempty `text` string.
 
 Example SSE frames.
 
@@ -77,7 +77,7 @@ data: {"type":"text_delta","text":" through it."}
 data: [DONE]
 ```
 
-Append text deltas to an empty live buffer on each attachment, including reattachment. An idle stream sends `[DONE]` immediately. A failure can precede completion with `{"type":"error","errorText":"The study reply failed. Try again from your Mac or iPhone."}`. Refetch the record on settlement or after a dropped connection. The turn continues on the Mac when the stream disconnects.
+Append text deltas to an empty live buffer on each attachment, including reattachment. Replies from Claude models arrive when each message completes rather than word by word, so that failed or aborted replies are never shown. An idle stream sends `[DONE]` immediately. A failure can precede completion with `{"type":"error","errorText":"The study reply failed. Try again from your Mac or iPhone."}`. Refetch the record on settlement or after a dropped connection. The turn continues on the Mac when the stream disconnects.
 
 ## Rehearsal
 

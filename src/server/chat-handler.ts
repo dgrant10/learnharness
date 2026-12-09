@@ -2,7 +2,7 @@ import { IOS_TURN_ERROR, iosChatSubmission, iosErrorResponse } from "./ios-api.t
 import { isTailscaleRequest } from "./tailscale-access.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import { failureMessage } from "../core/failure-messages.ts";
-import { studyGoalsAfterSettle } from "./study-goals.ts";
+import { studyGoalsAfterSettle, studyGoalsService } from "./study-goals.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
@@ -216,6 +216,7 @@ export async function handleChatRequest(
 	if (isTailscaleRequest(req.headers)) {
 		const submission = iosChatSubmission(body);
 		if (!submission) return iosErrorResponse(400);
+		if (!studyGoalsService().isBlockChat(submission.chatId)) return iosErrorResponse(404);
 		return handleChatInput(submission.chatId, submission.input, buildAgent, sideContext, true);
 	}
 	const chatId = typeof body.chatId === "string" ? body.chatId : "";

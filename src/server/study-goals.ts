@@ -650,6 +650,12 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			return store.linkedChatIds().has(chatId);
 		},
 
+		/** True only for a chat launched by a study block: the remote chat scope.
+		 *  Historical mappings stay local. */
+		isBlockChat(chatId: string): boolean {
+			return store.read().activities.some((a) => a.chatId === chatId);
+		},
+
 		/** Idempotent: records evidence from one chat's practice attempts. Unlinked chats return early without disk reads. */
 		reconcileChat(chatId: string): StudyEvidence[] {
 			if (!store.linkedChatIds().has(chatId)) return [];

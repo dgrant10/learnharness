@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { logProviderError } from "../src/agent/provider-error-log.ts";
 import type { ChatRecord } from "../src/core/contracts.ts";
+import { activityOpeningText } from "../src/core/study-goals/launch.ts";
 import { IOS_TURN_ERROR, iosChat, iosChatSubmission, iosLaunch, iosRehearsal, iosScopedResponse, iosToday, iosTurnProjector } from "../src/server/ios-api.ts";
 import type { TurnWireEvent } from "../src/server/pi/ui-stream.ts";
 import { StudyGoalsError, studyGoalsErrorResponse, type TodayView } from "../src/server/study-goals.ts";
@@ -75,16 +76,69 @@ test("SSE emits only text deltas and a fixed error for live or settled failures"
 	assert.match(await settledTurnResponse(chatId).text(), /fixture-private-detail/);
 });
 
-test("SSE streams send_to_user prose as text and no other tool input", () => {
+const call = (id: string, message: string) => ({ type: "toolCall", id, name: "send_to_user", arguments: { message } });
+const assistant = (type: string, stopReason: string, ...content: object[]) =>
+	({ type, message: { role: "assistant", stopReason, content } }) as unknown as TurnWireEvent;
+const result = (toolCallId: string, isError = false) =>
+	({ type: "message_end", message: { role: "toolResult", toolCallId, toolName: "send_to_user", isError, content: [] } }) as unknown as TurnWireEvent;
+
+/** The text a client holds after the whole turn, next to the stored view of it. */
+function live(events: TurnWireEvent[]) {
 	const project = iosTurnProjector();
-	const update = (type: string, message: string) => ({
-		type, message: { role: "assistant", stopReason: "toolUse", content: [
-			{ type: "toolCall", id: "a", name: "send_to_user", arguments: { message } },
-			{ type: "toolCall", id: "b", name: "read", arguments: { path: sensitive, message: sensitive } },
-		] },
-	}) as unknown as TurnWireEvent;
-	assert.deepEqual(project(update("message_update", "Compare")), { type: "text_delta", text: "Compare" });
-	assert.deepEqual(project(update("message_end", "Compare FIFO.")), { type: "text_delta", text: " FIFO." });
+	return events.map((event) => {
+		const out = project(event);
+		return out && "text" in out ? out.text : "";
+	});
+}
+const stored = (events: TurnWireEvent[]) => iosChat({
+	id: "c", title: "t",
+	messages: events.flatMap((event) => event.type === "message_end" ? [event.message] : []),
+} as unknown as ChatRecord, false, false).messages.map((message) => message.text).join("\n\n");
+
+test("SSE holds send_to_user replies for their tool result and never streams other tool input", () => {
+	const other = { type: "toolCall", id: "r", name: "read", arguments: { path: sensitive, message: sensitive } };
+	const content = [{ type: "text", text: "Lead." }, call("a", "Compare FIFO."), other];
+	const events = [
+		assistant("message_update", "toolUse", ...content),
+		assistant("message_end", "toolUse", ...content),
+		result("r"),
+		result("a"),
+	];
+	assert.deepEqual(live(events), ["Lead.", "", "", "\n\nCompare FIFO."]);
+	assert.equal(live(events).join(""), stored(events));
+});
+
+test("SSE drops failed and aborted send_to_user calls like the stored transcript", () => {
+	const mixed = [
+		assistant("message_update", "toolUse", call("a", "Rejected"), call("b", "Kept")),
+		assistant("message_end", "toolUse", call("a", "Rejected"), call("b", "Kept")),
+		result("a", true),
+		result("b"),
+		assistant("message_update", "aborted", { type: "text", text: "Partial." }, call("c", "Never sent")),
+		assistant("message_end", "aborted", { type: "text", text: "Partial." }, call("c", "Never sent")),
+		{ type: "agent_end", messages: [] } as TurnWireEvent,
+	];
+	assert.equal(live(mixed).join(""), "Kept\n\nPartial.");
+	assert.equal(live(mixed).join(""), stored(mixed));
+	const unanswered = [assistant("message_end", "toolUse", call("d", "No result")), { type: "agent_end", messages: [] } as TurnWireEvent];
+	assert.deepEqual(live(unanswered), ["", "No result"]);
+	assert.equal(live(unanswered).join(""), stored(unanswered));
+});
+
+test("stored history drops the source references of a locally launched opening prompt", () => {
+	const goal = { title: "Final", course: "ACT 301", format: { parts: [] } } as unknown as Parameters<typeof activityOpeningText>[0];
+	const skill = {
+		name: "Inventory", description: "", weight: 20, partLabels: [],
+		evidence: [{ sourceId: "s", quote: "private quote\nsecond line", locator: "page 7" }],
+	} as unknown as Parameters<typeof activityOpeningText>[1];
+	const sources = [{ id: "s", name: "private-syllabus.pdf" }] as unknown as Parameters<typeof activityOpeningText>[4];
+	const local = activityOpeningText(goal, skill, "teach", 15, sources);
+	assert.match(local, /private quote[\s\S]*private-syllabus\.pdf, page 7/);
+	const remote = activityOpeningText(goal, skill, "teach", 15, sources, false, true);
+	const view = (role: string, text: string) => iosChat({ id: "c", title: "t", messages: [{ role, content: text }] } as unknown as ChatRecord, false, false).messages[0]?.text;
+	assert.equal(view("user", local), remote);
+	assert.equal(view("user", local.slice(0, local.lastIndexOf("\nI have about"))), remote.slice(0, remote.lastIndexOf("\nI have about")));
+	assert.equal(view("assistant", local), local);
 });
 
 test("HTTP errors and provider logs mask details for remote requests and preserve local detail", async (t) => {

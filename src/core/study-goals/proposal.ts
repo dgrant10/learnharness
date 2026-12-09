@@ -131,3 +131,23 @@ export function parseConfirmation(raw: unknown, sourceIds: readonly string[]): G
 		}),
 	};
 }
+
+/**
+ * Scales weights proportionally to total exactly 100, to one decimal. The
+ * rounding remainder goes to the largest weight. Returns null when the total
+ * is not positive (nothing to scale); negative or non-finite weights count as 0.
+ */
+export function renormalizeWeights(weights: readonly number[]): number[] | null {
+	const w = weights.map((x) => (Number.isFinite(x) && x > 0 ? x : 0));
+	const total = w.reduce((n, x) => n + x, 0);
+	if (total <= 0) return null;
+	const scaled = w.map((x) => Math.round((x / total) * 1000) / 10);
+	const drift = Math.round((1000 - scaled.reduce((n, x) => n + Math.round(x * 10), 0))) / 10;
+	const biggest = scaled.indexOf(Math.max(...scaled));
+	scaled[biggest] = Math.round((scaled[biggest]! + drift) * 10) / 10;
+	return scaled;
+}
+
+/** True when weights total 100 (within rounding noise). */
+export const weightsTotal100 = (weights: readonly number[]): boolean =>
+	Math.abs(weights.reduce((n, x) => n + (Number.isFinite(x) ? x : 0), 0) - 100) < 0.05;

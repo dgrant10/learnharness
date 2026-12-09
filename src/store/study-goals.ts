@@ -11,6 +11,7 @@
  * two calls in one Node process cannot interleave. Reads refuse records
  * stamped newer than this build, so a downgraded app never rewrites them.
  */
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { STUDY_GOALS_DIR } from "../../config.ts";
@@ -52,6 +53,9 @@ export interface StudyGoalsStore {
  *  process (one writer process; writes invalidate it). */
 const linkedIndex = new Map<string, ReadonlySet<string>>();
 
+/** SHA-256 of empty input: what early builds stored for every PDF (bytes were hashed after conversion detached them). */
+const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
 const SAFE_KEY = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function emptyRecord(): StudyGoalsRecord {
@@ -85,15 +89,39 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 		if (!raw) return emptyRecord();
 		checkVersion(goalsFile, raw);
 		const base = emptyRecord();
+		const sources = raw.sources ?? [];
+		const goals = raw.goals ?? [];
+		rekeyEmptyHashSource(sources, goals);
 		return {
 			version: STUDY_GOALS_SCHEMA_VERSION,
 			settings: { ...base.settings, ...(raw.settings ?? {}) },
-			sources: raw.sources ?? [],
-			goals: raw.goals ?? [],
+			sources,
+			goals,
 			activities: raw.activities ?? [],
 			snoozes: raw.snoozes ?? [],
 			historical: raw.historical ?? [],
 		};
+	};
+	/** Sources saved under the empty-file hash (a PDF whose bytes had been detached) get a key from their stored text,
+	 *  so later PDFs no longer collide with them. Runs on every read; persists with the next update. */
+	const rekeyEmptyHashSource = (sources: StudyGoalsRecord["sources"], goals: StudyGoalsRecord["goals"]) => {
+		const legacy = sources.find((s) => s.id === EMPTY_SHA256 && s.bytes === 0 && s.textChars > 0);
+		if (!legacy) return;
+		const file = (id: string) => path.join(/* turbopackIgnore: true */ sourcesDir, `${id}.md`);
+		let text: string;
+		try {
+			text = fs.readFileSync(file(EMPTY_SHA256), "utf-8");
+		} catch {
+			return; // no text to key from; leave as is
+		}
+		const id = createHash("sha256").update(text).digest("hex");
+		if (!fs.existsSync(file(id))) writeFileAtomicSync(file(id), text);
+		if (sources.some((s) => s.id === id)) {
+			sources.splice(sources.indexOf(legacy), 1);
+		} else {
+			legacy.id = id;
+		}
+		for (const g of goals) g.sourceIds = [...new Set(g.sourceIds.map((x) => (x === EMPTY_SHA256 ? id : x)))];
 	};
 	const readEvidence = (): StudyEvidence[] => {
 		const raw = readJson(evidenceFile) as Partial<StudyEvidenceRecord> | undefined;

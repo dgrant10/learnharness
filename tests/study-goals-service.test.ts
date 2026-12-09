@@ -307,13 +307,13 @@ describe("Canvas Study intake", () => {
 			pages: [],
 		}));
 		const svc = service(null);
-		const result = await svc.importCanvas(exam);
+		const result = await svc.importCanvas(exam, TZ);
 		assert.deepEqual(result.sources.map((s) => s.name), ["EXAM_BRIEF.md", "ch5.md", "ch7.docx"]);
 		assert.equal(result.canvas?.skippedAnswerKeys, 4, "flagged, _answer-keys path, answerKey \"true\", and a symlink into _answer-keys");
 		assert.deepEqual(result.refused.map((r) => r.name), ["outside.md"], "file-access refusals are reported, not read");
 		const store = createStudyGoalsStore(STUDY_GOALS_DIR);
 		const brief = result.sources.find((s) => s.kind === "canvas-brief")!;
-		assert.match(store.readSourceText(brief.id)!, /Due \(Canvas\): 2026-12-14T15:00:00Z/);
+		assert.match(store.readSourceText(brief.id)!, /Due \(Canvas\): 2026-12-14 08:00 America\/Denver \(manifest: 2026-12-14T15:00:00Z\)/);
 		for (const s of result.sources) assert.doesNotMatch(store.readSourceText(s.id)!, /ANSWER/);
 	});
 

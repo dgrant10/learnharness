@@ -28,6 +28,7 @@ import {
 	activityTitle,
 	addDays,
 	blockId,
+	dueAtInZone,
 	buildToday,
 	evidenceFromPracticeChat,
 	goalProgress,
@@ -54,6 +55,7 @@ import {
 import type { PiEngine } from "../agent/models.ts";
 import { proposeExamScope, type ProposerSource } from "../agent/subagents/goal-proposer.ts";
 import { studyGoalsStore, type StudyGoalsStore } from "../store/study-goals.ts";
+import { serverNow } from "./clock.ts";
 import { stores } from "./stores.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
 import { modelsNotConfigured, providerKeyMissing } from "../core/settings.ts";
@@ -104,6 +106,8 @@ export interface IntakeResult {
 	sources: StudySource[];
 	refused: Array<{ name: string; error: string }>;
 	canvas?: Pick<CanvasManifestSummary, "exam" | "course" | "skippedAnswerKeys">;
+	/** Names of files skipped because an earlier file in the same request had identical content. */
+	duplicates: string[];
 }
 
 export interface TodayView {
@@ -140,6 +144,14 @@ function goalTimeZone(goal: StudyGoal): string {
 	return goal.deadline?.tz ?? goal.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+/** Header lines for the Canvas due date: the manifest's own text (offset kept) plus the same instant in the learner's zone. */
+function dueLines(dueAt: string | null, tz: string | undefined): string[] {
+	if (!dueAt) return [];
+	const zone = tz && isValidTimeZone(tz) ? tz : Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const local = dueAtInZone(dueAt, zone);
+	return local ? [`Due (Canvas): ${local} ${zone} (manifest: ${dueAt})`] : [`Due (Canvas): ${dueAt}`];
+}
+
 function requireTz(tz: string): string {
 	if (!tz || !isValidTimeZone(tz)) throw new StudyGoalsError("Unknown time zone", 400);
 	return tz;
@@ -149,13 +161,13 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 	const { store } = deps;
 
 	function upsertSource(source: StudySource, text: string): StudySource {
-		store.writeSourceText(source.id, text);
 		let saved = source;
 		store.update((r) => {
 			const existing = r.sources.find((s) => s.id === source.id);
 			if (existing) saved = existing;
 			else r.sources.push(source);
 		});
+		if (saved === source || store.readSourceText(source.id) === null) store.writeSourceText(source.id, text);
 		return saved;
 	}
 
@@ -164,7 +176,8 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		const isPdf = PDF_MAGIC.every((b, i) => bytes[i] === b);
 		if (isPdf || PDF_EXT.test(name)) {
 			if (!isPdf) return { error: "This file isn't a PDF." };
-			const pdf = await deps.convertPdf(bytes);
+			// A copy: the converter may transfer (detach) the buffer it is given.
+			const pdf = await deps.convertPdf(bytes.slice());
 			if (pdf.kind === "unreadable") return { error: "Could not open this PDF." };
 			if (pdf.kind === "too-long") return { error: "Too long. Max 1,000 pages." };
 			if (!pdf.text.trim()) return { error: "No text found (OCR is not supported)." };
@@ -195,25 +208,35 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 	}
 
 	const service = {
-		async importFiles(files: readonly IntakeFile[], now = Date.now()): Promise<IntakeResult> {
+		async importFiles(files: readonly IntakeFile[], now = serverNow()): Promise<IntakeResult> {
 			const sources: StudySource[] = [];
 			const refused: IntakeResult["refused"] = [];
+			const duplicates: string[] = [];
+			const seen = new Set<string>();
 			for (const file of files) {
+				// Hash and measure before conversion touches the bytes.
+				const id = sha256(file.bytes);
+				const byteLength = file.bytes.byteLength;
+				if (seen.has(id)) {
+					duplicates.push(file.name);
+					continue;
+				}
 				const read = await readIntakeText(file.name, file.bytes);
 				if ("error" in read) {
 					refused.push({ name: file.name, error: read.error });
 					continue;
 				}
+				seen.add(id);
 				sources.push(upsertSource({
-					id: sha256(file.bytes), name: file.name, kind: read.kind, bytes: file.bytes.byteLength,
+					id, name: file.name, kind: read.kind, bytes: byteLength,
 					importedAt: new Date(now).toISOString(), textChars: read.text.length,
 				}, read.text));
 			}
-			return { sources, refused };
+			return { sources, refused, duplicates };
 		},
 
 		/** Reads a Canvas Study exam folder (exam-manifest.json + EXAM_BRIEF.md + scoped files). */
-		async importCanvas(folder: string, now = Date.now()): Promise<IntakeResult> {
+		async importCanvas(folder: string, tz?: string, now = serverNow()): Promise<IntakeResult> {
 			let dir: string;
 			try {
 				dir = deps.resolveLearnerPath(folder);
@@ -233,12 +256,14 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const at = new Date(now).toISOString();
 			const sources: StudySource[] = [];
 			const refused: IntakeResult["refused"] = [];
+			const duplicates: string[] = [];
+			const seen = new Set<string>();
 			let skippedAnswerKeys = manifest.skippedAnswerKeys;
 			// The manifest's own facts are a source too, so the proposer can cite them.
 			const header = [
 				`Canvas exam: ${manifest.exam.title}`,
 				manifest.course.name ? `Course: ${manifest.course.name}${manifest.course.courseCode ? ` (${manifest.course.courseCode})` : ""}` : "",
-				manifest.exam.dueAt ? `Due (Canvas): ${manifest.exam.dueAt}` : "",
+				...dueLines(manifest.exam.dueAt, tz),
 				manifest.exam.pointsPossible !== null ? `Points possible (Canvas): ${manifest.exam.pointsPossible}` : "",
 			].filter(Boolean).join("\n");
 			let brief = "";
@@ -248,6 +273,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				refused.push({ name: "EXAM_BRIEF.md", error: "Missing or unreadable." });
 			}
 			const briefText = `${header}\n\n${brief}`.trim();
+			seen.add(sha256(briefText));
 			sources.push(upsertSource({
 				id: sha256(briefText), name: "EXAM_BRIEF.md", kind: "canvas-brief", bytes: Buffer.byteLength(briefText),
 				importedAt: at, textChars: briefText.length, canvas,
@@ -267,17 +293,25 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					refused.push({ name: entry.name, error: "Not readable (file access or missing)." });
 					continue;
 				}
+				// Hash and measure before conversion touches the bytes.
+				const id = sha256(bytes);
+				const byteLength = bytes.byteLength;
+				if (seen.has(id)) {
+					duplicates.push(entry.name);
+					continue;
+				}
 				const read = await readIntakeText(path.basename(entry.path), bytes);
 				if ("error" in read) {
 					refused.push({ name: entry.name, error: read.error });
 					continue;
 				}
+				seen.add(id);
 				sources.push(upsertSource({
-					id: sha256(bytes), name: entry.name, kind: "canvas-file", bytes: bytes.byteLength,
+					id, name: entry.name, kind: "canvas-file", bytes: byteLength,
 					importedAt: at, textChars: read.text.length, canvas,
 				}, read.text));
 			}
-			return { sources, refused, canvas: { exam: manifest.exam, course: manifest.course, skippedAnswerKeys } };
+			return { sources, refused, duplicates, canvas: { exam: manifest.exam, course: manifest.course, skippedAnswerKeys } };
 		},
 
 		/** Cached by source bytes + parser/schema version: a repeat costs no model call. */
@@ -304,7 +338,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		},
 
 		/** Confirms a proposal into a goal. A second confirm of the same proposal returns the existing goal. */
-		confirm(body: unknown, now = Date.now()): { goal: StudyGoal; duplicate: boolean } {
+		confirm(body: unknown, now = serverNow()): { goal: StudyGoal; duplicate: boolean } {
 			const key = (body as { proposalKey?: unknown } | null)?.proposalKey;
 			const proposal = typeof key === "string" ? store.readProposal(key) : null;
 			if (!proposal) throw new StudyGoalsError("Unknown proposal.", 404);
@@ -332,7 +366,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		},
 
 		/** Edits a confirmed goal (date, scope, weights). Kept skill ids stay stable. */
-		updateGoal(goalId: string, body: unknown, now = Date.now()): StudyGoal {
+		updateGoal(goalId: string, body: unknown, now = serverNow()): StudyGoal {
 			let updated: StudyGoal | undefined;
 			store.update((r) => {
 				const goal = r.goals.find((g) => g.id === goalId);
@@ -468,7 +502,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		},
 
 		/** Explicitly maps an older chat onto a skill: its attempts inform priority, never Verified. */
-		mapHistorical(chatId: string, goalId: string, skillId: string, now = Date.now()): StudyEvidence[] {
+		mapHistorical(chatId: string, goalId: string, skillId: string, now = serverNow()): StudyEvidence[] {
 			if (!deps.chats.getChat(chatId)) throw new StudyGoalsError("Unknown chat.", 404);
 			store.update((r) => {
 				if (!r.goals.some((g) => g.id === goalId && g.skills.some((s) => s.id === skillId))) throw new StudyGoalsError("Unknown goal or skill.", 404);

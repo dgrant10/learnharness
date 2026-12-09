@@ -159,7 +159,7 @@ describe("LH_NOW test clock", () => {
 			const asst = (content: unknown[], at: number) => ({ id: `a${at}`, role: "assistant", content, api: "faux", provider: "t", model: "t", usage, stopReason: "toolUse", timestamp: at }) as unknown as LhMessage;
 			const ack = (id: string, name: string, at: number) => ({ id: `r${at}`, role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: "ok" }], isError: false, timestamp: at }) as unknown as LhMessage;
 			const solved = (id: string, at: number): LhMessage[] => [
-				asst([{ type: "toolCall", id, name: native.PRACTICE_PROBLEM_TOOL, arguments: { statement: "?", mode: "recall", modelSolution: "!" } }], at),
+				asst([{ type: "toolCall", id, name: native.PRACTICE_PROBLEM_TOOL, arguments: { statement: `Problem ${id}`, mode: "recall", modelSolution: "!" } }], at),
 				ack(id, native.PRACTICE_PROBLEM_TOOL, at),
 				{ ...native.newThinkingMessage(id, "answer"), timestamp: at + 1000 },
 				asst([{ type: "toolCall", id: `c${id}`, name: native.PRACTICE_CONCLUDE_TOOL, arguments: { outcome: "solved", verdict: "ok", rung: null, missClass: null, retest: false } }], at + 2000),

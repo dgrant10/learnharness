@@ -161,3 +161,55 @@ describe("skillProgress (Verified)", () => {
 		assert.equal(p.attempts, 2);
 	});
 });
+
+describe("problem fingerprints", () => {
+	const poseWith = (id: string, statement: string, ts = T0): LhMessage[] => [
+		assistant([{ type: "toolCall", id, name: PRACTICE_PROBLEM_TOOL, arguments: { statement, mode: "recall", modelSolution: "…" } }], ts),
+		result(id, PRACTICE_PROBLEM_TOOL, ts),
+	];
+	const solved = (id: string, statement: string, ts: number) =>
+		evidenceFromPracticeChat(`chat-${id}`, [...poseWith(id, statement, ts), think(id, ts + 1), ...conclude(`c-${id}`, "solved", null, ts + 2)], activity)[0]!;
+	const fp = (e: StudyEvidence, over: Partial<StudyEvidence>): StudyEvidence => ({ ...e, ...over });
+
+	it("rows carry a v2 fingerprint and an unchecked skill label; spacing, case and markdown do not change it", () => {
+		const a = solved("p1", "Compute the **NPV** of $-100, 60, 60$ at 10%.", T0);
+		const b = solved("p2", "compute the NPV of  -100, 60, 60 at 10%.", T0 + 10);
+		assert.equal(a.evidenceVersion, 2);
+		assert.equal(a.skillCheck, "unchecked");
+		assert.ok(a.fingerprint);
+		assert.equal(a.fingerprint, b.fingerprint);
+		assert.notEqual(a.fingerprint, solved("p3", "Compute the NPV of -100, 60, 70 at 10%.", T0).fingerprint, "operands and numbers still distinguish problems");
+	});
+	it("a pose with no usable statement yields a v2 row with no fingerprint", () => {
+		const e = evidenceFromPracticeChat("c", [assistant([{ type: "toolCall", id: "p1", name: PRACTICE_PROBLEM_TOOL, arguments: { statement: "  ", mode: "recall", modelSolution: "x" } }], T0), result("p1", PRACTICE_PROBLEM_TOOL, T0), think("p1"), ...conclude("c1", "solved", null)], activity)[0]!;
+		assert.equal(e.evidenceVersion, 2);
+		assert.equal(e.fingerprint, undefined);
+	});
+	it("the same statement under a new id does not verify; a different statement on a later day does", () => {
+		const miss = fp(row("2026-12-06", "movedOn"), { evidenceVersion: 2, fingerprint: "aaa", attemptId: "a" });
+		const repeatDay1 = fp(row("2026-12-07", "solved"), { evidenceVersion: 2, fingerprint: "aaa", attemptId: "b" });
+		assert.equal(skillProgress("s", [miss, repeatDay1]).status, "learning", "repeat of the problem that opened the gap");
+		const different = fp(row("2026-12-08", "solved"), { evidenceVersion: 2, fingerprint: "bbb", attemptId: "c" });
+		assert.equal(skillProgress("s", [miss, repeatDay1, different]).status, "verified");
+		const repeatLater = fp(row("2026-12-09", "solved"), { evidenceVersion: 2, fingerprint: "aaa", attemptId: "d" });
+		assert.equal(skillProgress("s", [miss, repeatLater]).status, "learning", "a later day does not make a repeat fresh");
+	});
+	it("a v2 row without a fingerprint is not fresh", () => {
+		const miss = fp(row("2026-12-06", "movedOn"), { evidenceVersion: 2, fingerprint: "aaa" });
+		const noPrint = fp(row("2026-12-08", "solved"), { evidenceVersion: 2 });
+		assert.equal(skillProgress("s", [miss, noPrint]).status, "learning");
+	});
+	it("legacy rows keep the Verified they already granted", () => {
+		const legacy = [row("2026-12-06", "movedOn"), row("2026-12-07", "solved")];
+		assert.equal(skillProgress("s", legacy).status, "verified");
+		const later = fp(row("2026-12-08", "dismissed", { firstAttempt: false }), { evidenceVersion: 2, fingerprint: "aaa" });
+		assert.equal(skillProgress("s", [...legacy, later]).status, "verified");
+	});
+	it("a legacy row never counts as the fresh solve once v2 evidence exists", () => {
+		const v2Miss = fp(row("2026-12-06", "movedOn"), { evidenceVersion: 2, fingerprint: "aaa" });
+		const legacySolve = row("2026-12-08", "solved");
+		assert.equal(skillProgress("s", [v2Miss, legacySolve]).status, "learning");
+		const v2Fresh = fp(row("2026-12-09", "solved"), { evidenceVersion: 2, fingerprint: "bbb" });
+		assert.equal(skillProgress("s", [v2Miss, legacySolve, v2Fresh]).status, "verified");
+	});
+});

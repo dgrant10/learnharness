@@ -55,18 +55,20 @@ function faultyEngine(fault: Fault): PiEngine {
 	return { model, streamFn };
 }
 
-function service(engine: PiEngine, extra: { store?: StudyGoalsStore; proposerTimeoutMs?: number } = {}) {
+function service(engine: PiEngine, extra: { store?: StudyGoalsStore; proposerTimeoutMs?: number; takeNotices?: () => string[] } = {}) {
 	return createStudyGoalsService({
 		store: extra.store ?? createStudyGoalsStore(STUDY_GOALS_DIR),
 		chats: {
 			getChat: (id) => stores.chatStore.getChat(id),
 			createChat: (title, kind) => stores.chatStore.createChat(title, kind),
+			listChats: () => stores.chatStore.listChats(),
 			stampSettings: () => {},
 		},
 		proposerEngine: async () => engine,
 		convertPdf: async () => ({ kind: "converted", text: "" }),
 		resolveLearnerPath: (p) => p,
 		...(extra.proposerTimeoutMs ? { proposerTimeoutMs: extra.proposerTimeoutMs } : {}),
+		...(extra.takeNotices ? { takeNotices: extra.takeNotices } : {}),
 	});
 }
 
@@ -186,6 +188,24 @@ describe("evidence capture failures", () => {
 		failing = false;
 		const view = svc.today(Date.now(), TZ);
 		assert.deepEqual(view.warnings, [], "the next read retried and cleared it");
+	});
+
+	it("a finished-late delete notice and a capture warning show together on one Today read", () => {
+		const real = createStudyGoalsStore(STUDY_GOALS_DIR);
+		let failing = true;
+		const store: StudyGoalsStore = { ...real, appendEvidence: (rows) => { if (failing) throw new Error("disk full"); return real.appendEvidence(rows); } };
+		let queued = ['Finished deleting "Practice: Ch 5", a delete that was interrupted.'];
+		const svc = service(faultyEngine("429"), { store, takeNotices: () => queued.splice(0) });
+		const launched = svc.launch({ goalId: "gw", skillId: "s1", type: "practice" }, Date.now(), TZ);
+		svc.noteCaptureFailure(launched.chatId);
+		const both = svc.today(Date.now(), TZ);
+		assert.deepEqual(both.notices, ['Finished deleting "Practice: Ch 5", a delete that was interrupted.']);
+		assert.deepEqual(both.warnings, [EVIDENCE_CAPTURE_WARNING]);
+		failing = false;
+		queued = [];
+		const later = svc.today(Date.now(), TZ);
+		assert.deepEqual(later.notices, []);
+		assert.deepEqual(later.warnings, []);
 	});
 });
 

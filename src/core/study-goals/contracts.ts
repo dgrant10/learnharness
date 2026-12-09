@@ -9,7 +9,9 @@
  */
 
 /** goals.json / evidence.json record version this build writes and reads. */
-export const STUDY_GOALS_SCHEMA_VERSION = 1;
+export const STUDY_GOALS_SCHEMA_VERSION = 2;
+/** Evidence rows written with a problem fingerprint carry this version; older rows have none. */
+export const STUDY_EVIDENCE_VERSION = 2;
 /** Bumped when the proposal shape changes; part of the proposal cache key. */
 export const PROPOSAL_SCHEMA_VERSION = 1;
 /** Bumped when source parsing (PDF/Markdown/Canvas) changes; part of the cache key. */
@@ -189,6 +191,12 @@ export interface StudyEvidence {
 	historical?: true;
 	recheck?: true;
 	recordedAt: string;
+	/** 2 = written with a problem fingerprint. Absent = legacy row. */
+	evidenceVersion?: number;
+	/** Hash of the normalized posed statement. A repeat per goal and skill never verifies. Missing on a v2 row = not fresh. */
+	fingerprint?: string;
+	/** The skill is the launching block's; the problem text was never checked against it. */
+	skillCheck?: "unchecked";
 }
 
 /** A skip: the skill leaves Today until this logical date. */

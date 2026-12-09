@@ -8,11 +8,32 @@
  * Distinct attemptIds are distinct problems, so "later day" also guarantees
  * the verifying problem is not the one that taught the gap.
  *
+ * Fresh problems (evidenceVersion 2): a row grants Verified only when it
+ * carries a fingerprint that no earlier row for the same goal and skill
+ * carried. A repeat, or a v2 row with no fingerprint, never verifies.
+ * Legacy rows (no evidenceVersion) keep granting as they did, but only
+ * while no v2 row precedes them: a legacy row never counts as the fresh
+ * solve after v2 evidence exists.
+ *
  * Historical (explicitly mapped) evidence counts as an attempt for
  * priority, never toward Verified. Dismissed problems are neither clean
  * solves nor misses.
  */
 import type { SkillProgress, SkillStatus, StudyEvidence } from "./contracts.ts";
+
+/** True when a v2 row's problem was not seen in an earlier row of the same goal and skill. */
+function freshFingerprints(rows: readonly StudyEvidence[]): Set<StudyEvidence> {
+	const seen = new Set<string>();
+	const fresh = new Set<StudyEvidence>();
+	for (const e of rows) {
+		if (!e.fingerprint) continue;
+		const key = `${e.goalId}\u0000${e.skillId}\u0000${e.fingerprint}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		fresh.add(e);
+	}
+	return fresh;
+}
 
 export function isCleanSolve(e: StudyEvidence): boolean {
 	return !e.historical && e.firstAttempt && e.outcome === "solved" && !e.aided;
@@ -43,6 +64,8 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 		...rows.filter((e) => !e.historical && e.outcome !== "dismissed").map((row) => ({ localDate: row.localDate, recordedAt: row.recordedAt, row })),
 	].sort((a, b) => a.localDate.localeCompare(b.localDate) || a.recordedAt.localeCompare(b.recordedAt));
 	let anchor: string | null = null;
+	const fresh = freshFingerprints(rows);
+	let sawV2 = false;
 	let verified = false;
 	let everVerified = false;
 	for (const event of events) {
@@ -51,13 +74,16 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 			continue;
 		}
 		const e = event.row;
+		const v2 = (e.evidenceVersion ?? 0) >= 2;
+		const priorV2 = sawV2;
+		if (v2) sawV2 = true;
 		if (anchor === null) anchor = e.localDate; // the first attempt opens the gap
 		if (isMiss(e)) {
 			verified = false;
 			anchor = e.localDate;
 			continue;
 		}
-		if (!e.recheck && isCleanSolve(e) && e.localDate > anchor) {
+		if (!e.recheck && isCleanSolve(e) && e.localDate > anchor && (v2 ? fresh.has(e) : !priorV2)) {
 			verified = true;
 			everVerified = true;
 		}

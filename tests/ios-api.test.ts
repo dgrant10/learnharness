@@ -120,8 +120,11 @@ test("SSE drops failed and aborted send_to_user calls like the stored transcript
 	];
 	assert.equal(live(mixed).join(""), "Kept\n\nPartial.");
 	assert.equal(live(mixed).join(""), stored(mixed));
-	const unanswered = [assistant("message_end", "toolUse", call("d", "No result")), { type: "agent_end", messages: [] } as TurnWireEvent];
-	assert.deepEqual(live(unanswered), ["", "No result"]);
+	const unanswered = [
+		assistant("message_end", "toolUse", call("d", "No result"), { type: "text", text: "After." }),
+		{ type: "agent_end", messages: [] } as TurnWireEvent,
+	];
+	assert.deepEqual(live(unanswered), ["", "After."]);
 	assert.equal(live(unanswered).join(""), stored(unanswered));
 });
 

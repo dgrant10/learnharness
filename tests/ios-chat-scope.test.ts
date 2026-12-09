@@ -17,6 +17,8 @@ after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 const { GET } = await import("../app/api/chats/[id]/route.ts");
 const stream = await import("../app/api/chats/[id]/stream/route.ts");
 const { POST } = await import("../app/api/chat/route.ts");
+const navigate = await import("../app/api/study-goals/navigate/route.ts");
+const { beginTurn, endTurn } = await import("../src/server/turn-liveness.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { createStudyGoalsStore } = await import("../src/store/study-goals.ts");
 const { STUDY_GOALS_DIR } = await import("../config.ts");
@@ -31,7 +33,11 @@ const send = (chatId: string) => POST(new Request("http://127.0.0.1/api/chat", {
 	method: "POST", headers: remote, body: JSON.stringify({ chatId, input: { type: "text", text: "Hello" } }),
 }));
 
-test("remote chat read, stream and send refuse every chat that no study block launched", async () => {
+const leave = (chatId: string, headers: Record<string, string>) => navigate.POST(new Request("http://127.0.0.1/api/study-goals/navigate", {
+	method: "POST", headers, body: JSON.stringify({ chatId, tz: "America/Denver", next: false }),
+}));
+
+test("remote chat read, stream, send and navigation refuse every chat that no study block launched", async () => {
 	const block = stores.chatStore.createChat("Block chat");
 	const mapped = stores.chatStore.createChat("Mapped chat");
 	const ordinary = stores.chatStore.createChat("private ordinary chat");
@@ -46,11 +52,20 @@ test("remote chat read, stream and send refuse every chat that no study block la
 	assert.equal((await read(block.id, remote)).status, 200);
 	assert.equal((await attach(block.id)).status, 200);
 	for (const id of [ordinary.id, mapped.id, "missing"]) {
-		for (const response of [await read(id, remote), await attach(id), await send(id)]) {
+		for (const response of [await read(id, remote), await attach(id), await send(id), await leave(id, remote)]) {
 			assert.equal(response.status, 404, id);
 			assert.deepEqual(await response.json(), { error: "The requested study item was not found." });
 		}
 	}
+	// A running turn outside the scope is not disclosed, and its history is not reconciled.
+	const goalsFile = path.join(STUDY_GOALS_DIR, "evidence.json");
+	assert.ok(beginTurn(ordinary.id));
+	try {
+		assert.equal((await leave(ordinary.id, remote)).status, 404);
+		assert.equal((await leave(ordinary.id, local)).status, 409);
+	} finally { endTurn(ordinary.id); }
+	assert.equal(fs.existsSync(goalsFile), false);
+	assert.equal((await leave(block.id, remote)).status, 200);
 	assert.equal((await read(ordinary.id, local)).status, 200);
 	assert.equal(stores.chatStore.getChat(ordinary.id)!.messages.length, 0);
 });

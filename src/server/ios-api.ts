@@ -88,15 +88,27 @@ export function iosRehearsal({ id, items, result }: RehearsalView) {
 	};
 }
 
+/** Remote callers see a send_to_user reply only once its call has succeeded. */
+function undeliveredCallIds(messages: ChatRecord["messages"]): ReadonlySet<string> {
+	const delivered = new Set(messages.flatMap((message) =>
+		message.role === "toolResult" && !message.isError ? [message.toolCallId] : []));
+	const undelivered = new Set(failedOutputCallIds(messages));
+	for (const message of messages) {
+		if (message.role !== "assistant") continue;
+		for (const id of sendToUserIds(message.content)) if (!delivered.has(id)) undelivered.add(id);
+	}
+	return undelivered;
+}
+
 export function iosChat({ id, title, messages }: ChatRecord, turnInFlight: boolean, failed: boolean) {
-	const failedCalls = failedOutputCallIds(messages);
+	const undelivered = undeliveredCallIds(messages);
 	return {
 		id, title, turnInFlight, hasMessages: messages.length > 0,
 		turnError: failed ? IOS_TURN_ERROR : undefined,
 		messages: messages.flatMap((message) => {
 			if (message.role !== "user" && message.role !== "assistant") return [];
 			if (message.role === "assistant" && message.stopReason === "error") return [];
-			const visible = userFacingTextOf(message.content, failedCalls).join("\n\n");
+			const visible = userFacingTextOf(message.content, undelivered).join("\n\n");
 			const text = message.role === "user" ? withoutSourceReferences(visible) : visible;
 			return text ? [{ role: message.role, text }] : [];
 		}),
@@ -106,7 +118,7 @@ export function iosChat({ id, title, messages }: ChatRecord, turnInFlight: boole
 type AssistantContent = Extract<Extract<TurnWireEvent, { type: "message_end" }>["message"], { role: "assistant" }>["content"];
 
 const sendToUserIds = (content: AssistantContent) =>
-	content.flatMap((block) => block.type === "toolCall" && block.name === SEND_TO_USER_TOOL ? [block.id] : []);
+	!Array.isArray(content) ? [] : content.flatMap((block) => block.type === "toolCall" && block.name === SEND_TO_USER_TOOL ? [block.id] : []);
 
 /** A fresh projector per subscription, including replays. Updates in the
  * native log are cumulative snapshots; only newly appended prose is sent.
@@ -141,8 +153,11 @@ export function iosTurnProjector() {
 			failed = true;
 			return { type: "error", errorText: IOS_TURN_ERROR };
 		}
-		// A call that never got a result stays in the transcript.
-		if (event.type === "agent_end") return open && close(open.content);
+		if (event.type === "agent_end") {
+			if (!open) return;
+			for (const id of open.awaiting) failedCalls.add(id);
+			return close(open.content);
+		}
 		if (event.type !== "message_update" && event.type !== "message_end") return;
 		const message = event.message;
 		if (message.role === "toolResult") {

@@ -65,7 +65,7 @@ Example chat projection.
 }
 ```
 
-The chat, send and stream routes serve only chats launched by a study block. Any other chat ID, including an older chat mapped onto a skill, returns `404`. A block left before any learner work releases its chat. Messages contain the visible text and its role in server order. Source quotes, names and locators in a stored opening prompt are left out. While `turnInFlight` is true, attach to the stream. Optional `turnError` contains a fixed failure message. `POST /api/chat` accepts only `chatId` and an input object containing `type: "text"` and a nonempty `text` string.
+The chat, send, stream and navigation routes serve only chats launched by a study block. Any other chat ID, including an older chat mapped onto a skill, returns `404`. A block left before any learner work releases its chat. Messages contain the visible text and its role in server order. Source quotes, names and locators in a stored opening prompt are left out. While `turnInFlight` is true, attach to the stream. Optional `turnError` contains a fixed failure message. `POST /api/chat` accepts only `chatId` and an input object containing `type: "text"` and a nonempty `text` string.
 
 Example SSE frames.
 

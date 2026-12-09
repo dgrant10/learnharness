@@ -130,6 +130,17 @@ test("competing processes refuse startup and a dead owner releases the lock", { 
 	other.stderr.on("data", chunk => { error += chunk; });
 	assert.deepEqual(await once(other, "close"), [1, null]);
 	assert.match(error, /another server owns the data directory/);
+	const startupUrl = new URL("../instrumentation.ts", import.meta.url).href;
+	const startup = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
+		`import { register } from ${JSON.stringify(startupUrl)};
+		// Model the framework catching a rejected hook and keeping the server alive.
+		await register().catch(() => {});
+		setInterval(() => {}, 1000);`,
+	], { env: { ...process.env, NEXT_RUNTIME: "nodejs", NEXT_PHASE: "", LH_DATA_DIR: dir, LH_AUTH_FILE: path.join(dir, "auth.json") }, timeout: 4000, stdio: ["ignore", "pipe", "pipe"] });
+	let startupError = "";
+	startup.stderr.on("data", chunk => { startupError += chunk; });
+	assert.deepEqual(await once(startup, "close"), [1, null]);
+	assert.match(startupError, /LearnHarness cannot start.*another server owns the data directory/);
 	owner.kill("SIGKILL");
 	await ownerExit;
 	const next = contender(false);

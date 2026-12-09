@@ -20,3 +20,5 @@ lock for the runtime server. Process exit releases the lock automatically.
 quarantine rename failure, disk-full recovery, directory sync and competing
 process startup. In an isolated Next dev profile, boot acquired the lock and
 the damage endpoint reported the quarantined settings file.
+A second Next production process using the same isolated data directory
+exited with status 1 while the owner continued serving requests.

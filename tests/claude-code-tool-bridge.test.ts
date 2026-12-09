@@ -7,7 +7,6 @@
  */
 import assert from "node:assert/strict";
 import * as net from "node:net";
-import * as os from "node:os";
 import test from "node:test";
 
 import type { Tool, ToolResultMessage } from "@earendil-works/pi-ai";
@@ -76,28 +75,18 @@ test("rejects requests without the bearer token", async (t) => {
 });
 
 test("binds 127.0.0.1", async (t) => {
+	const original = net.Server.prototype.listen;
+	let bound: ReturnType<net.Server["address"]>;
+	t.mock.method(net.Server.prototype, "listen", function (this: net.Server, ...args: unknown[]) {
+		this.once("listening", () => { bound = this.address(); });
+		return Reflect.apply(original, this, args);
+	});
 	const bridge = await createToolBridge([READ_TOOL]);
 	t.after(() => bridge.close());
 
 	const url = new URL(getServerConfig(bridge).url);
 	assert.equal(url.hostname, "127.0.0.1");
-
-	const externalAddress = Object.values(os.networkInterfaces())
-		.flat()
-		.find((address) => address && !address.internal && address.family === "IPv4");
-
-	if (!externalAddress) {
-		t.diagnostic("no non-loopback IPv4 interface; skipped external connect check");
-		return;
-	}
-
-	await assert.rejects(
-		new Promise((resolve, reject) => {
-			const socket = net.connect(Number(url.port), externalAddress.address, () => resolve(socket.end()));
-			socket.once("error", reject);
-		}),
-		{ code: "ECONNREFUSED" },
-	);
+	assert.deepEqual(bound, { address: "127.0.0.1", family: "IPv4", port: Number(url.port) });
 });
 
 test("tools/call stays pending until resolved and returns its text and image content", async (t) => {

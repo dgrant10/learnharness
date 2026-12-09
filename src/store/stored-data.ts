@@ -174,12 +174,18 @@ export function readDerivedJson(file: string): unknown {
 /** Back up the last good text before a write. `versionOf` names a format
  *  version when the stored value is older than the build, for a `before-` copy.
  *  `derived` files may be rewritten from scratch when damaged with no backup. */
-export function prepareStoredWrite(file: string, parse: (text: string) => unknown = defaultParse(file), options: { versionOf?: (value: unknown) => number | undefined; derived?: boolean } = {}): void {
+export function prepareStoredWrite(file: string, parse: (text: string) => unknown = defaultParse(file), options: { versionOf?: (value: unknown) => number | undefined; derived?: boolean; bestEffort?: boolean } = {}): void {
 	let previous: { value: unknown; text: string } | undefined;
 	try { previous = readStoredFile(file, parse); }
 	catch (error) {
 		if (options.derived && error instanceof StoredDataCorruptError) return;
 		throw error;
 	}
-	if (previous) backupStoredFile(file, previous.text, options.versionOf?.(previous.value), parse);
+	if (!previous) return;
+	try { backupStoredFile(file, previous.text, options.versionOf?.(previous.value), parse); }
+	catch (error) {
+		// Frequent progress writes (jobs) must not fail because a backup file is held open.
+		if (!options.bestEffort) throw error;
+		console.error(`[store] could not back up ${file} before writing:`, error);
+	}
 }

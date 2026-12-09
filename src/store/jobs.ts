@@ -33,7 +33,7 @@ function jobFile(id: string): string {
  * cannot grant plugin-kind jobs permission to fall back in place. */
 function writeJob(record: JobRecord): void {
 	const strict = record.kind === "plugin" || record.plugin !== undefined;
-	prepareStoredWrite(jobFile(record.id));
+	prepareStoredWrite(jobFile(record.id), JSON.parse, { bestEffort: true });
 	writeFileAtomicSync(jobFile(record.id), JSON.stringify(record, null, "\t"), {
 		allowInPlaceFallback: !strict,
 		...(strict ? { mode: 0o600 } : {}),

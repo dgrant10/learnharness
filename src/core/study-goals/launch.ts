@@ -6,7 +6,7 @@
  * this text is its first learner message, delivered through the ordinary
  * opening-prompt flow. It names the exam, the skill and the time box.
  */
-import { isStudyAnswerKeyName } from "./canvas-manifest.ts";
+import { isEligibleStudySource } from "./canvas-manifest.ts";
 import type { ActivityType, ExamItemType, StudyGoal, StudySkill, StudySource } from "./contracts.ts";
 
 export function studySkillItemType(
@@ -28,7 +28,7 @@ export function activityOpeningText(
 	skill: Pick<StudySkill, "name" | "description" | "weight" | "partLabels" | "evidence" | "itemType">,
 	type: ActivityType,
 	minutes: number,
-	sources: ReadonlyArray<Pick<StudySource, "id" | "name" | "excluded" | "suspiciousName">>,
+	sources: ReadonlyArray<Pick<StudySource, "id" | "name" | "excluded">>,
 	recheck = false,
 ): string {
 	const exam = goal.course ? `${goal.title} (${goal.course})` : goal.title;
@@ -47,7 +47,7 @@ export function activityOpeningText(
 	if (itemType === "problem") {
 		const context = [skill.name, skill.description, ...skill.partLabels, ...goal.format.parts
 			.filter((part) => part.itemType === "problem").flatMap((part) => [part.label, ...part.evidence
-				.filter((row) => sources.some((source) => source.id === row.sourceId && !source.excluded && !isStudyAnswerKeyName(source.name)))
+				.filter((row) => sources.some((source) => source.id === row.sourceId && isEligibleStudySource(source)))
 				.map((row) => row.quote)])].join(" ");
 		const chapters = /\bchapters?\s+5\s*(?:and|\/)\s*(?:chapter\s+)?7\b/i.test(context) ? " for Chapters 5 and 7" : "";
 		lines.push(`Use the worked-problem exam format${chapters} and ask me to show my work.`);
@@ -55,7 +55,7 @@ export function activityOpeningText(
 	if (recheck) lines.push("Start with one fresh question for a short re-check.");
 	if (skill.description) lines.push(skill.description);
 	const quotes = skill.evidence.flatMap((e) => {
-		const source = sources.find((s) => s.id === e.sourceId && !s.excluded && !isStudyAnswerKeyName(s.name));
+		const source = sources.find((s) => s.id === e.sourceId && isEligibleStudySource(s));
 		return source ? [`- "${e.quote}" (${source.name}${e.locator ? `, ${e.locator}` : ""})`] : [];
 	}).slice(0, 2);
 	if (quotes.length) lines.push("From my course material:", ...quotes);

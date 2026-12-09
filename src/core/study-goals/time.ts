@@ -86,16 +86,16 @@ export function zonedEpoch(date: string, time: string | undefined, tz: string): 
 	const t = time ? TIME_RE.exec(time) : null;
 	if (time && !t) throw new RangeError(`Invalid local time: ${time}`);
 	const wall = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, t ? +t[1]! : 0, t ? +t[2]! : 0);
-	// Two offset refinements converge for every real zone.
-	let guess = wall;
-	for (let i = 0; i < 3; i++) {
-		const p = zonedParts(guess, tz);
-		const seen = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
-		const next = guess + (wall - seen);
-		if (next === guess) break;
-		guess = next;
-	}
-	return guess;
+	const local = (epoch: number) => {
+		const p = zonedParts(epoch, tz);
+		return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+	};
+	// Probe both sides of the transition. A repeated time has two exact
+	// matches. A skipped time uses the offset from before the gap.
+	const candidates = [wall - DAY_MS, wall, wall + DAY_MS].map((probe) => wall - (local(probe) - probe));
+	return candidates.sort((a, b) => a - b).find((epoch) => local(epoch) === wall)
+		?? candidates.filter((epoch) => local(epoch) > wall).sort((a, b) => a - b)[0]
+		?? candidates[0]!;
 }
 
 /** The wall-clock date and HH:MM of an instant in tz. */

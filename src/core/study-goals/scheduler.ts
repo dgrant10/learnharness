@@ -39,9 +39,9 @@ export function deadlineEpoch(goal: Pick<StudyGoal, "deadline">): number | null 
 	return goal.deadline ? zonedEpoch(goal.deadline.date, goal.deadline.time, goal.deadline.tz) : null;
 }
 
-function teachDatesFor(record: StudyGoalsRecord, goalId: string, skillId: string): string[] {
+export function teachDatesFor(record: StudyGoalsRecord, goalId: string, skillId: string) {
 	// Only blocks whose chat exists count as taught (a crashed launch does not).
-	return record.activities.filter((a) => a.goalId === goalId && a.skillId === skillId && a.type === "teach" && a.status === "open").map((a) => a.localDate);
+	return record.activities.filter((a) => a.goalId === goalId && a.skillId === skillId && a.type === "teach" && a.status === "open");
 }
 
 export function goalProgress(record: StudyGoalsRecord, evidence: readonly StudyEvidence[], goal: StudyGoal, now: number): GoalProgress {
@@ -87,7 +87,7 @@ export function buildToday(record: StudyGoalsRecord, evidence: readonly StudyEvi
 
 	const candidates: Candidate[] = [];
 	record.goals.forEach((goal, goalOrder) => {
-		if (goal.status !== "active") return;
+		if (goal.status !== "active" || goal.scopeNeedsConfirmation) return;
 		const deadlineAt = deadlineEpoch(goal);
 		if (deadlineAt !== null && deadlineAt <= now) return; // past exams leave Today
 		const days = goal.deadline ? Math.max(1, daysBetween(localDate, goal.deadline.date)) : UNDATED_DAYS;

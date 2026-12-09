@@ -51,7 +51,6 @@ export interface StudySource {
 	/** Converted text the proposer read (kept so a re-proposal needs no re-parse). */
 	textChars: number;
 	excluded?: boolean;
-	suspiciousName?: boolean;
 	canvas?: { examSlug: string; courseCode: string | null; manifestPath: string };
 }
 
@@ -141,6 +140,7 @@ export interface StudyGoal {
 	sourceIds: string[];
 	/** The proposal this goal was confirmed from (repeat-import dedupe key). */
 	proposalKey: string;
+	scopeNeedsConfirmation?: boolean;
 	mockTarget: number;
 	createdAt: string;
 	confirmedAt: string;
@@ -187,6 +187,7 @@ export interface StudyEvidence {
 	tz: string;
 	/** Explicitly mapped historical session: informs priority, never grants Verified. */
 	historical?: true;
+	recheck?: true;
 	recordedAt: string;
 }
 

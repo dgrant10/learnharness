@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { STUDY_GOALS_DIR } from "../../config.ts";
+import { STUDY_GOALS_DIR, STUDY_REHEARSALS_SUBDIR } from "../../config.ts";
 import {
 	DEFAULT_STUDY_SETTINGS,
 	STUDY_GOALS_SCHEMA_VERSION,
@@ -84,7 +84,7 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 	const goalsFile = path.join(/* turbopackIgnore: true */ dir, "goals.json");
 	const evidenceFile = path.join(/* turbopackIgnore: true */ dir, "evidence.json");
 	const proposalsDir = path.join(/* turbopackIgnore: true */ dir, "proposals");
-	const rehearsalsDir = path.join(/* turbopackIgnore: true */ dir, "rehearsals");
+	const rehearsalsDir = path.join(/* turbopackIgnore: true */ dir, STUDY_REHEARSALS_SUBDIR);
 	const sourcesDir = path.join(/* turbopackIgnore: true */ dir, "sources");
 	const write = (file: string, value: unknown) => {
 		fs.mkdirSync(path.dirname(file), { recursive: true });

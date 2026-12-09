@@ -170,3 +170,4 @@ export const AUTH_FILE = process.env.LH_AUTH_FILE
  * converted text each source contributed.
  */
 export const STUDY_GOALS_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "study-goals");
+export const STUDY_REHEARSALS_SUBDIR = "rehearsals";

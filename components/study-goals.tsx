@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckIcon, CircleIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PencilIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
-import { renormalizeWeights, weightsTotal100 } from "@/src/core";
+import { isStudyAnswerKeyName, isSuspiciousStudySourceName, renormalizeWeights, weightsTotal100 } from "@/src/core";
 import type {
 	ExamPart,
 	ExamProposal,
@@ -216,16 +216,28 @@ function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause
 	onLaunch: (skillId: string, type?: "teach" | "practice") => void; onPause: () => void; onSave: (body: unknown) => Promise<void>;
 }) {
 	const [editing, setEditing] = useState(false);
+	const [reconfirm, setReconfirm] = useState<ProposalRecord | null>(null);
+	const [reconfirmError, setReconfirmError] = useState<string>();
+	const eligible = sources.filter((source) => !source.excluded && !isStudyAnswerKeyName(source.name));
 	const verifiedPct = Math.round(progress?.verifiedWeight ?? 0);
-	if (editing) {
+	async function startReconfirm() {
+		setReconfirmError(undefined);
+		try {
+			const { record } = await api<{ record: ProposalRecord }>("/api/study-goals/proposals", json("POST", { sourceIds: eligible.map((source) => source.id) }));
+			setReconfirm(record);
+		} catch (failure) {
+			setReconfirmError(failure instanceof Error ? failure.message : String(failure));
+		}
+	}
+	if (editing || reconfirm) {
 		return (
 			<GoalForm
-				ariaLabel={`Edit ${goal.title}`} testId="study-edit" heading="Edit date and scope"
-				intro="Change the date, format or skills. Skills you keep stay linked to their progress."
+				ariaLabel={`${reconfirm ? "Re-confirm" : "Edit"} ${goal.title}`} testId="study-edit" heading={reconfirm ? "Re-confirm date and scope" : "Edit date and scope"}
+				intro={reconfirm ? "A source for this exam is no longer eligible. Check the date, format and skills, then confirm. Your progress stays." : "Change the date, format or skills. Skills you keep stay linked to their progress."}
 				initial={{ title: goal.title, course: goal.course ?? "", dated: goal.deadline !== null, date: goal.deadline?.date ?? "", time: goal.deadline?.time ?? "", formatDescription: goal.format.description, parts: goal.format.parts, skills: goal.skills.map((k) => ({ id: k.id, name: k.name, description: k.description, weight: k.weight, itemType: k.itemType, partLabels: k.partLabels, evidence: k.evidence })) }}
 				dateNote={goal.deadline ? undefined : <p className="mt-0.5 text-xs text-muted-foreground">This goal has no date yet. Untick "No date yet" and pick one to boost it as the exam gets close.</p>}
 				sourceName={sourceName} tz={goal.deadline?.tz ?? goal.tz ?? tz} submitLabel="Save" backLabel="Cancel"
-				onSubmit={async (body) => { await onSave(body); setEditing(false); }} onBack={() => setEditing(false)}
+				onSubmit={async (body) => { await onSave(reconfirm ? { ...(body as object), proposalKey: reconfirm.key } : body); setEditing(false); setReconfirm(null); }} onBack={() => { setEditing(false); setReconfirm(null); }}
 			/>
 		);
 	}
@@ -244,6 +256,14 @@ function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause
 					{goal.status === "active" ? <><PauseIcon className="size-3.5" /> Pause</> : <><PlayIcon className="size-3.5" /> Resume</>}
 				</Button>
 			</div>
+			{goal.scopeNeedsConfirmation && (
+				<div role="alert" className="mt-3 rounded-md border border-warning/50 px-3 py-2 text-sm" data-testid="study-reconfirm-banner">
+					<p>A source for this exam was excluded or is not eligible. Study blocks and rehearsals for this exam are paused until you re-confirm. Your progress is kept.</p>
+					{eligible.length === 0 && <p className="mt-1 text-xs text-muted-foreground">Include or import an eligible source first.</p>}
+					{reconfirmError && <p className="mt-1 text-xs text-destructive">{reconfirmError}</p>}
+					<Button size="sm" variant="outline" className="mt-2" disabled={busy !== null || eligible.length === 0} onClick={() => void startReconfirm()} data-testid="study-reconfirm">Re-confirm</Button>
+				</div>
+			)}
 			<div className="mt-3">
 				<div className="flex justify-between text-xs text-muted-foreground"><span>Verified {verifiedPct}% of points</span></div>
 				<div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={verifiedPct} aria-valuemin={0} aria-valuemax={100}>
@@ -520,9 +540,11 @@ function StudySourceRows({ sources, onToggle, disabled }: {
 				<li key={source.id} className="flex items-center gap-2 py-1">
 					<div className="min-w-0 flex-1 break-words">
 						{source.name} <span className="text-xs text-muted-foreground">· {source.excluded ? "Excluded" : "Included"}</span>
-						{source.suspiciousName && <p className="text-xs text-warning">Filename looks like a past exam or solution.</p>}
+						{isStudyAnswerKeyName(source.name)
+							? <p className="text-xs text-destructive" data-testid="study-source-blocked">Blocked: the filename looks like an answer key or solutions. Rename the file and import it again.</p>
+							: isSuspiciousStudySourceName(source.name) && <p className="text-xs text-warning">Filename looks like a past exam. Include it only if it is study material.</p>}
 					</div>
-					<Button variant="outline" size="sm" disabled={disabled || pending !== undefined} onClick={() => void toggle(source)}>
+					<Button variant="outline" size="sm" disabled={disabled || pending !== undefined || (source.excluded && isStudyAnswerKeyName(source.name))} onClick={() => void toggle(source)}>
 						{source.excluded ? "Include" : "Exclude"}
 					</Button>
 				</li>

@@ -30,6 +30,8 @@ const gradingSchema = Type.Object({
 export interface StoredRehearsal {
 	id: string;
 	goalId: string;
+	confirmedAt?: string;
+	publicTextChecked?: true;
 	sourceIds: string[];
 	points: { multipleChoice: number; problems: number };
 	items: RehearsalItem[];
@@ -40,6 +42,29 @@ export interface StoredRehearsal {
 
 export function rehearsalView(record: StoredRehearsal): RehearsalView {
 	return { id: record.id, items: record.items, ...(record.result ? { result: record.result } : {}) };
+}
+
+const MIN_SOLUTION_CHARS = 16;
+
+function normalizedText(text: string): string {
+	return text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function exposesSolution(row: { question: string; solution: string; choices?: string[]; correctChoice?: number }): boolean {
+	const solution = normalizedText(row.solution);
+	const annotation = /(?:\b(?:correct|right) (?:answer|choice|option)\b|\b(?:answer key|worked solution|model solution|marking scheme)\b|\b(?:solution|answer)\s*[:=]|\bthe (?:solution|answer) is\b|[✓✔✅])/iu;
+	const publicText = [row.question, ...(row.choices ?? [])];
+	const question = normalizedText(row.question);
+	const answer = row.correctChoice === undefined ? "" : normalizedText(row.choices?.[row.correctChoice] ?? "");
+	// Very short keys ("B", "NPV") appear in ordinary question text; the
+	// annotation and correct-choice checks cover those.
+	const contains = (text: string, fragment: string) => fragment.length >= MIN_SOLUTION_CHARS && ` ${text} `.includes(` ${fragment} `);
+	return !solution || publicText.some((text) => !normalizedText(text) || annotation.test(text))
+		|| contains(question, solution)
+		|| publicText.slice(1).some((choice) => {
+			const normalized = normalizedText(choice);
+			return normalized !== answer && contains(normalized, solution);
+		});
 }
 
 export async function generateRehearsal(
@@ -63,6 +88,7 @@ export async function generateRehearsal(
 		validate: (input) => {
 			if (input.problems.length !== (withProblems ? PROBLEM_COUNT : 0)) return "Use the requested worked-problem count.";
 			if ([...input.multipleChoice, ...input.problems].some((item) => !skills.has(item.skillId))) return "Use the supplied skill IDs.";
+			if ([...input.multipleChoice, ...input.problems].some(exposesSolution)) return "Keep solutions and answer labels out of every public field.";
 			if (input.multipleChoice.some((item) => new Set(item.choices.map((choice) => choice.trim().toLowerCase())).size !== 4)) return "Give four distinct choices per question.";
 			return null;
 		},
@@ -91,7 +117,7 @@ export async function generateRehearsal(
 		multipleChoice: goal.format.parts.find((part) => part.itemType === "multiple-choice" && part.itemCount === MC_COUNT)?.points || 75,
 		problems: withProblems ? goal.format.parts.find((part) => part.itemType === "problem" && part.itemCount === PROBLEM_COUNT)?.points || 25 : 0,
 	};
-	return { id: randomUUID(), goalId: goal.id, sourceIds: sources.map((source) => source.id), points, items, keys };
+	return { id: randomUUID(), goalId: goal.id, confirmedAt: goal.confirmedAt, publicTextChecked: true, sourceIds: sources.map((source) => source.id), points, items, keys };
 }
 
 export function completeRehearsalAnswers(record: StoredRehearsal, raw: unknown): Record<string, string> | null {

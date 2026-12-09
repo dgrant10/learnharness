@@ -440,15 +440,14 @@ describe("exam-ready Study Goals", () => {
 		], testNow());
 		keyId = intake.sources[1]!.id;
 		pastId = intake.sources[2]!.id;
-		assert.ok(intake.sources.slice(1).every((source) => source.suspiciousName && source.excluded));
+		assert.ok(intake.sources.slice(1).every((source) => source.excluded));
 		const { record } = await svc.propose([sourceId, keyId, pastId]);
 		assert.deepEqual(record.sourceIds, [sourceId]);
 		const { goal } = svc.confirm({ ...proposal, proposalKey: record.key, deadline: { date: "2026-12-14", tz: TZ } }, testNow());
 		goalId = goal.id;
-		// A legacy plan may already cite a source that was subsequently excluded.
+		// A legacy plan may cite sources that are excluded or key-named.
 		createStudyGoalsStore(STUDY_GOALS_DIR).update((state) => {
 			const saved = state.goals.find((row) => row.id === goalId)!;
-			saved.sourceIds.push(keyId, pastId);
 			saved.skills[3]!.evidence.unshift({ sourceId: keyId, quote: "PRIVATE KEY EXCERPT" }, { sourceId: pastId, quote: "EXCLUDED PAST EXAM" });
 		});
 		const opening = svc.launch({ goalId, skillId: "s4" }, testNow(), TZ);
@@ -457,9 +456,6 @@ describe("exam-ready Study Goals", () => {
 		assert.match(opening.openingText, /including the relevant Excel functions/);
 		assert.match(opening.openingText, /including Excel functions \(NPV, IRR, PMT\)/);
 		assert.doesNotMatch(opening.openingText, /PRIVATE KEY|EXCLUDED PAST EXAM/);
-		svc.setSourceExcluded(pastId, false);
-		assert.match(svc.launch({ goalId, skillId: "s4" }, testNow(), TZ).openingText, /EXCLUDED PAST EXAM/);
-		svc.setSourceExcluded(pastId, true);
 		assert.match(svc.launch({ goalId, skillId: "s1" }, testNow(), TZ).openingText, /worked-problem exam format for Chapters 5 and 7/);
 	});
 

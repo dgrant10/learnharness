@@ -1,0 +1,265 @@
+/**
+ * Study Goals contracts (first slice, 2026-12). Pure types and constants.
+ *
+ * A study goal is one exam the learner is preparing for. Its record lives
+ * in its own versioned store (data/study-goals/), separate from chats and
+ * the knowledge graph. Evidence records outlive the chats that produced
+ * them. Scheduling is a pure projection over goals, evidence and
+ * activities (scheduler.ts); nothing here talks to a model or the disk.
+ */
+
+/** goals.json / evidence.json record version this build writes and reads. */
+export const STUDY_GOALS_SCHEMA_VERSION = 1;
+/** Bumped when the proposal shape changes; part of the proposal cache key. */
+export const PROPOSAL_SCHEMA_VERSION = 1;
+/** Bumped when source parsing (PDF/Markdown/Canvas) changes; part of the cache key. */
+export const PROPOSAL_PARSER_VERSION = 1;
+
+export const DEFAULT_STUDY_SETTINGS: StudySettings = {
+	dailyMinutes: 45,
+	blockMinutes: 10,
+	minBlockMinutes: 5,
+	dayStartHour: 4,
+	mockTarget: 0.8,
+};
+
+export interface StudySettings {
+	/** Daily study budget for the whole Today queue, across every exam. */
+	dailyMinutes: number;
+	/** Default block length. */
+	blockMinutes: number;
+	/** The shortest block worth scheduling; the last block may shrink to this. */
+	minBlockMinutes: number;
+	/** Logical-day rollover hour (flashcards dayBounds semantics). */
+	dayStartHour: number;
+	/** Mock-exam target score (fraction). Displayed only in this slice. */
+	mockTarget: number;
+}
+
+// ─── Sources and proposals ──────────────────────────────────────────────────
+
+export type StudySourceKind = "pdf" | "markdown" | "text" | "canvas-brief" | "canvas-file";
+
+/** One imported source. id is the SHA-256 of its original bytes, so a
+ * repeated import of the same bytes is the same source. */
+export interface StudySource {
+	id: string;
+	name: string;
+	kind: StudySourceKind;
+	bytes: number;
+	importedAt: string;
+	/** Converted text the proposer read (kept so a re-proposal needs no re-parse). */
+	textChars: number;
+	canvas?: { examSlug: string; courseCode: string | null; manifestPath: string };
+}
+
+/** A short quote from a source supporting one proposed fact. */
+export interface SourceEvidence {
+	sourceId: string;
+	quote: string;
+	/** Free-form locator such as "page 2" or "EXAM_BRIEF.md". */
+	locator?: string;
+}
+
+export type ExamItemType = "problem" | "multiple-choice" | "short-answer" | "other";
+
+export interface ExamPart {
+	label: string;
+	points: number;
+	itemCount?: number;
+	itemType: ExamItemType;
+	evidence: SourceEvidence[];
+}
+
+export interface ProposedSkill {
+	/** Stable within the proposal; becomes the skill id on confirmation. */
+	key: string;
+	name: string;
+	description?: string;
+	/** Share of the exam's points, 0..100. */
+	weight: number;
+	partLabels: string[];
+	evidence: SourceEvidence[];
+}
+
+/** What the proposer extracts from the sources. Separate from the graph. */
+export interface ExamProposal {
+	title: string;
+	course?: string;
+	/** YYYY-MM-DD and optional HH:MM in the learner's zone; null when no date was found. */
+	date: { value: string; time?: string; evidence: SourceEvidence[] } | null;
+	format: { description: string; parts: ExamPart[] };
+	skills: ProposedSkill[];
+}
+
+/** One cached proposer run, keyed by source bytes + parser/schema version. */
+export interface ProposalRecord {
+	key: string;
+	sourceIds: string[];
+	createdAt: string;
+	model: string | null;
+	proposal: ExamProposal;
+}
+
+// ─── Goals ──────────────────────────────────────────────────────────────────
+
+/** A confirmed deadline. Date-only deadlines fall at the start of the exam
+ * day (00:00 in tz) unless a time is confirmed. */
+export interface GoalDeadline {
+	date: string;
+	time?: string;
+	tz: string;
+}
+
+export interface StudySkill {
+	id: string;
+	name: string;
+	description?: string;
+	/** Confirmed share of the exam's points, 0..100. */
+	weight: number;
+	partLabels: string[];
+	evidence: SourceEvidence[];
+	order: number;
+}
+
+export type GoalStatus = "active" | "paused";
+
+export interface StudyGoal {
+	id: string;
+	title: string;
+	course?: string;
+	status: GoalStatus;
+	/** null = undated goal: scheduled without a deadline boost. */
+	deadline: GoalDeadline | null;
+	format: { description: string; parts: ExamPart[] };
+	skills: StudySkill[];
+	sourceIds: string[];
+	/** The proposal this goal was confirmed from (repeat-import dedupe key). */
+	proposalKey: string;
+	mockTarget: number;
+	createdAt: string;
+	confirmedAt: string;
+}
+
+// ─── Activities, attempts and evidence ──────────────────────────────────────
+
+/** Fixed per chat: teach opens a Teaching chat, practice a Practice chat. */
+export type ActivityType = "teach" | "practice";
+
+export type ActivityStatus = "launching" | "open";
+
+/** One launched block. id is stable: `${localDate}:${goalId}:${skillId}:${type}`. */
+export interface StudyActivity {
+	id: string;
+	goalId: string;
+	skillId: string;
+	type: ActivityType;
+	/** Absent only while launching (crash window before the chat exists). */
+	chatId?: string;
+	status: ActivityStatus;
+	minutes: number;
+	localDate: string;
+	tz: string;
+	launchedAt: string;
+}
+
+export type AttemptOutcome = "solved" | "solvedWithHints" | "movedOn" | "surrendered" | "dismissed";
+
+/** One recorded practice attempt. attemptId = `${chatId}:${problemToolCallId}`.
+ * skillId comes from the activity at launch, never inferred from content. */
+export interface StudyEvidence {
+	attemptId: string;
+	goalId: string;
+	skillId: string;
+	activityType: ActivityType;
+	firstAttempt: boolean;
+	aided: boolean;
+	outcome: AttemptOutcome;
+	localDate: string;
+	tz: string;
+	/** Explicitly mapped historical session: informs priority, never grants Verified. */
+	historical?: true;
+	recordedAt: string;
+}
+
+/** A skip: the skill leaves Today until this logical date. */
+export interface StudySnooze {
+	goalId: string;
+	skillId: string;
+	untilLocalDate: string;
+}
+
+/** An explicit mapping of an older chat onto one skill (priority only). */
+export interface HistoricalMapping {
+	chatId: string;
+	goalId: string;
+	skillId: string;
+	mappedAt: string;
+}
+
+/** data/study-goals/goals.json */
+export interface StudyGoalsRecord {
+	version: number;
+	settings: StudySettings;
+	sources: StudySource[];
+	goals: StudyGoal[];
+	activities: StudyActivity[];
+	snoozes: StudySnooze[];
+	historical: HistoricalMapping[];
+}
+
+/** data/study-goals/evidence.json */
+export interface StudyEvidenceRecord {
+	version: number;
+	evidence: StudyEvidence[];
+}
+
+// ─── Projections (scheduler / verification output) ─────────────────────────
+
+export type SkillStatus = "gap" | "learning" | "reopened" | "verified";
+
+export type BlockReason = "deadline48h" | "gap" | "review";
+
+export interface TodayBlock {
+	/** Stable id; equals the activity id once launched. */
+	id: string;
+	goalId: string;
+	skillId: string;
+	type: ActivityType;
+	minutes: number;
+	reason: BlockReason;
+	/** Epoch ms of the goal's deadline, when dated. */
+	deadlineAt: number | null;
+	/** Set when this block was already launched today. */
+	chatId?: string;
+}
+
+export interface TodayQueue {
+	localDate: string;
+	tz: string;
+	budgetMinutes: number;
+	usedMinutes: number;
+	/** Launched today, in launch order. */
+	done: TodayBlock[];
+	/** Still to do today, in order. */
+	upcoming: TodayBlock[];
+}
+
+export interface SkillProgress {
+	skillId: string;
+	status: SkillStatus;
+	attempts: number;
+	lastLocalDate: string | null;
+}
+
+export interface GoalProgress {
+	goalId: string;
+	verified: number;
+	total: number;
+	/** Verified weight share, 0..100. */
+	verifiedWeight: number;
+	skills: SkillProgress[];
+	/** Epoch ms, null when undated. */
+	deadlineAt: number | null;
+	past: boolean;
+}

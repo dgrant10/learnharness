@@ -146,6 +146,12 @@ Prober/practice graph tools require both graph and graph-tool switches; the teac
 
 Extraction is the construction writer, not the only mutation: source/session/node deletion, simplification, and position commits also write graph files. Deleting a proposition removes chains using it; preserving graph on session deletion retains provenance while removing extraction bookkeeping.
 
+## Study goals
+
+[`server/study-goals.ts`](../src/server/study-goals.ts) coordinates exam preparation: intake (PDF/Markdown/text uploads, or a Canvas Study exam folder's `exam-manifest.json` and `EXAM_BRIEF.md`), a proposal of date, format, weights and skills with source quotes, learner confirmation, a budgeted Today queue across exams, and a skill path per exam. The proposer ([`subagents/goal-proposer.ts`](../src/agent/subagents/goal-proposer.ts)) runs on the `goalProposer` role (cheap slot), is separate from graph extraction, and is cached by source bytes plus parser/schema version. Its pure core is [`core/study-goals/`](../src/core/study-goals/): scheduling, logical days (flashcards' 4 a.m. rollover with an explicit zone), verification and evidence derivation.
+
+Each block opens one chat of a fixed kind (teach or practice) with a learner-visible opening message; there is no in-chat agent switching and no prompt change. Evidence is read back from Practice chats after settlement, before deletion and on every Today read, idempotent by `attemptId = chatId:problemToolCallId`, and lives in `data/study-goals/` (versioned, atomically replaced files), separate from chats and the graph, so it survives chat deletion. Canvas answer keys (`answerKey: true` or an `_answer-keys` path segment) are never read.
+
 ## Storage and notifications
 
 [`config.ts`](../config.ts) anchors immutable prompt assets to the application root and mutable state to `LH_DATA_DIR` (default repo `data/`). Storage ports are semantic interfaces in [`ports.ts`](../src/core/ports.ts).

@@ -56,7 +56,8 @@ export type ModelRole =
 	| "pdfReader"
 	| "extractor"
 	| "auditor"
-	| "sideQuestion";
+	| "sideQuestion"
+	| "goalProposer";
 
 /**
  * The LIVE graph store (src/store/graph.ts) — owned by the app's extraction
@@ -160,3 +161,12 @@ export const DICTATION_MODELS_DIR = path.join(/* turbopackIgnore: true */ DATA_R
 export const AUTH_FILE = process.env.LH_AUTH_FILE
 	? path.resolve(/* turbopackIgnore: true */ process.env.LH_AUTH_FILE)
 	: path.join(/* turbopackIgnore: true */ ROOT, "auth.json");
+
+/**
+ * Study Goals (first slice, 2026-12): its own versioned store, separate from
+ * chats and the graph. goals.json (goals, sources, activities, snoozes,
+ * settings) and evidence.json are replaced atomically; proposals/ caches
+ * proposer runs by source bytes + parser/schema version; sources/ keeps the
+ * converted text each source contributed.
+ */
+export const STUDY_GOALS_DIR = path.join(/* turbopackIgnore: true */ DATA_ROOT, "study-goals");

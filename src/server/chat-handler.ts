@@ -1,4 +1,5 @@
 import type { Usage } from "@earendil-works/pi-ai";
+import { studyGoalsAfterSettle } from "./study-goals.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
@@ -883,6 +884,9 @@ export async function handleChatInput(
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
+				// Study Goals evidence capture (no routing/prompt effect): a no-op
+				// unless this chat was launched from a study block.
+				studyGoalsAfterSettle(chatId);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The
 				// provenance message is the turn's FIRST new assistant message.

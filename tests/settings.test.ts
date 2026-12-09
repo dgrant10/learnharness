@@ -242,7 +242,7 @@ describe("sanitizeUserSettings", () => {
 		assert.deepEqual(out.agent?.tools, { quiz: false, demo: true });
 	});
 
-	it("BACKGROUND_MODEL_ROLES matches the six override roles (practice trio deleted 2026-10-04, sideQuestion added)", () => {
+	it("BACKGROUND_MODEL_ROLES matches the seven override roles (practice trio deleted 2026-10-04, sideQuestion added, goalProposer added 2026-12)", () => {
 		assert.deepEqual([...BACKGROUND_MODEL_ROLES], [
 			"researcher",
 			"demoBuilder",
@@ -250,6 +250,7 @@ describe("sanitizeUserSettings", () => {
 			"extractor",
 			"auditor",
 			"sideQuestion",
+			"goalProposer",
 		]);
 	});
 });

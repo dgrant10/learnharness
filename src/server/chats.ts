@@ -5,6 +5,7 @@ import {
 	extractionStatuses,
 	isChatExtractionRunning,
 } from "../agent/subagents/extraction.ts";
+import { studyGoalsBeforeChatDelete } from "./study-goals.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -180,6 +181,7 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 
 function finishChatRecordDeletion(chatId: string): number {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
+	studyGoalsBeforeChatDelete(chatId); // evidence outlives the chat
 	if (stores.chatStore.deleteChat(chatId)) {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);

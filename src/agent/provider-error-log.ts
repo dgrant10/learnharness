@@ -7,7 +7,20 @@ export function withRestrictedProviderLogs<T>(run: () => T): T {
 	return restricted.run(true, run);
 }
 
+export function providerErrorDetailsRestricted(): boolean {
+	return restricted.getStore() === true;
+}
+
 export function logProviderError(message: string, ...details: unknown[]): void {
-	if (restricted.getStore()) console.error(message);
+	if (providerErrorDetailsRestricted()) console.error(message);
 	else console.error(message, ...details);
+}
+
+/** Capture the policy for callbacks invoked by child processes or HTTP servers. */
+export function captureProviderErrorLogger(): typeof logProviderError {
+	const hideDetails = providerErrorDetailsRestricted();
+	return (message, ...details) => {
+		if (hideDetails) console.error(message);
+		else console.error(message, ...details);
+	};
 }

@@ -92,6 +92,8 @@ export interface GoalConfirmation {
 	title: string;
 	course?: string;
 	deadline: GoalDeadline | null;
+	/** The learner's zone at confirmation. */
+	tz?: string;
 	format: { description: string; parts: ExamPart[] };
 	skills: Array<Omit<StudySkill, "order" | "id"> & { id?: string }>;
 }
@@ -112,6 +114,8 @@ export function parseConfirmation(raw: unknown, sourceIds: readonly string[]): G
 		if (!tz || !isValidTimeZone(tz)) return { error: "Unknown time zone" };
 		deadline = { date, ...(time ? { time } : {}), tz };
 	}
+	const zone = text(r.tz, 64);
+	if (zone && !isValidTimeZone(zone)) return { error: "Unknown time zone" };
 	const proposal = sanitizeProposal({ format: r.format, skills: r.skills }, sourceIds);
 	if (proposal.skills.length === 0) return { error: "Keep at least one skill" };
 	// Same filter sanitizeProposal applies, so indexes line up with its output.
@@ -120,7 +124,7 @@ export function parseConfirmation(raw: unknown, sourceIds: readonly string[]): G
 		.slice(0, MAX_SKILLS);
 	const course = text(r.course, 120);
 	return {
-		proposalKey, title, ...(course ? { course } : {}), deadline, format: proposal.format,
+		proposalKey, title, ...(course ? { course } : {}), deadline, ...(zone ? { tz: zone } : {}), format: proposal.format,
 		skills: proposal.skills.map((s, i) => {
 			const id = text((rawSkills[i] as Record<string, unknown> | undefined)?.id, 60);
 			return { ...(id ? { id } : {}), name: s.name, ...(s.description ? { description: s.description } : {}), weight: s.weight, partLabels: s.partLabels, evidence: s.evidence };

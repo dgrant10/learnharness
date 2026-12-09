@@ -4,7 +4,7 @@ import { folderDeletionScope, type FolderDeletionScope } from "../core/session-f
 import { extractionStatuses } from "../agent/subagents/extraction.ts";
 import { stores } from "./stores.ts";
 import { sourceDirectory } from "./source-organization.ts";
-import { deleteIdleChatRecord, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
+import { deleteIdleChatRecord, evidenceCaptureBlocker, runningWorkBlocker, settleChatsForDeletion } from "./chats.ts";
 import { graphRevision } from "./graph.ts";
 
 export class SourceDeletionError extends Error {
@@ -33,7 +33,7 @@ export function deleteSources(raw: unknown): SourceDirectory & { graphRevision: 
 	const targets = directory.sources.filter((s) => request.sourceIds.includes(s.id));
 	if (targets.length && extractionStatuses().length) throw new SourceDeletionError("An extraction is running — try again when the activity dock drains.", 409, "extraction_running");
 	if (request.deleteSessions) for (const entry of targets) if (entry.kind === "chat") {
-		const blocker = runningWorkBlocker(entry.id);
+		const blocker = runningWorkBlocker(entry.id) ?? evidenceCaptureBlocker(entry.id);
 		if (blocker) throw new SourceDeletionError(blocker.error, blocker.status, blocker.code);
 	}
 	// Clear the whole selected batch in one graph rewrite. Kept chats lose
@@ -97,7 +97,7 @@ function blockedIn(title: string | null, code: string, error: string): SourceDel
 		: code === "jobs_running" ? `Background jobs are still running in ${name} — try again when they finish`
 		: code === "extraction_winding_down" ? `The extraction of ${name} is still winding down — try again in a moment`
 		: error;
-	return new SourceDeletionError(message, code === "extraction_winding_down" ? 503 : 409, code);
+	return new SourceDeletionError(message, code === "extraction_winding_down" ? 503 : code === "evidence_capture_failed" ? 500 : 409, code);
 }
 
 /**
@@ -133,7 +133,7 @@ export async function deleteFolderWithSessions(folderId: string, mode: ChatDelet
 	const labels = new Map(directory.sources.map((source) => [source.id, source.label]));
 	for (const id of targets.chatIds) {
 		const title = labels.get(id) ?? null;
-		const blocker = runningWorkBlocker(id);
+		const blocker = runningWorkBlocker(id) ?? evidenceCaptureBlocker(id);
 		if (blocker) throw blockedIn(title, blocker.code, blocker.error);
 		if (running.has(id)) throw blockedIn(title, "extraction_winding_down", "");
 	}

@@ -7,11 +7,14 @@
  *   skillId / goalId come from the activity (set at launch, never inferred)
  *   aided = rung !== null or outcome solvedWithHints
  *   firstAttempt = the conclude is the tutor's first reply after the
- *     learner's first submission on that problem: no assistant text, no
- *     other tool call and no further learner input sits between that
- *     first practice-thinking marker and the conclude call. Any
- *     back-and-forth makes it false; dismissed problems are false. This
- *     errs toward false, so it can delay Verified but never grant it.
+ *     learner's first submission on that problem. It is false when the
+ *     learner sends anything else (another submission or a message) after
+ *     that first submission, or when an EARLIER, separate tutor reply with
+ *     visible text sits between the submission and the conclude. Text in
+ *     the same reply as the conclude call (the verdict) and tool-only
+ *     steps (e.g. reading a file) do not count. No submission at all, or a
+ *     dismissal, is false. This errs toward false: it can delay Verified
+ *     but never grant it wrongly.
  *   localDate = the conclude's logical day in the activity's zone.
  * recordedAt is derived from the conclude timestamp, so re-deriving the
  * same chat yields byte-identical rows.
@@ -80,9 +83,12 @@ export function evidenceFromPracticeChat(
 		}
 		if (role !== "assistant") continue;
 		const assistant = m as AssistantMessage & { id: string };
+		// Text in the same reply as the conclude call is the verdict, not a
+		// separate exchange: only an EARLIER reply with visible text counts.
+		let visibleText = false;
 		for (const [contentIndex, block] of assistant.content.entries()) {
 			if (block.type === "text") {
-				if (active?.firstSubmission && block.text.trim()) active.broken = true;
+				if (block.text.trim()) visibleText = true;
 				continue;
 			}
 			if (block.type !== "toolCall") continue;
@@ -92,15 +98,18 @@ export function evidenceFromPracticeChat(
 				const outcome = OUTCOMES.includes(args.outcome as AttemptOutcome) ? (args.outcome as AttemptOutcome) : "movedOn";
 				emit(active.problemId, outcome, args.rung, active.firstSubmission && !active.broken, assistant.timestamp);
 				active = null;
+				visibleText = false; // text after the conclude belongs to no open problem
 				continue;
 			}
 			const occurrence = { messageId: assistant.id, contentIndex, toolCallId: block.id, toolName: block.name };
 			if (clean.has(block.id) && practiceProblemForCall(messages, occurrence)) {
 				active = { problemId: block.id, firstSubmission: false, broken: false };
-				continue;
+				visibleText = false;
 			}
-			if (active?.firstSubmission) active.broken = true; // any other tool call between
 		}
+		// This reply did not conclude the open problem: if the learner had
+		// already submitted and the tutor answered visibly, that is back-and-forth.
+		if (active?.firstSubmission && visibleText) active.broken = true;
 	}
 	return out;
 }

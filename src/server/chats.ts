@@ -5,7 +5,7 @@ import {
 	extractionStatuses,
 	isChatExtractionRunning,
 } from "../agent/subagents/extraction.ts";
-import { studyGoalsBeforeChatDelete } from "./study-goals.ts";
+import { studyGoalsCaptureBeforeDelete } from "./study-goals.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -45,6 +45,7 @@ export type ChatDeleteOutcome =
 	| { ok: false; status: 404; code: "not_found"; error: string }
 	| { ok: false; status: 409; code: "turn_in_flight" | "jobs_running"; error: string; jobIds: string[] }
 	| { ok: false; status: 503; code: "extraction_winding_down"; error: string }
+	| { ok: false; status: 500; code: "evidence_capture_failed"; error: string }
 	| {
 			ok: true;
 			mode: ChatDeleteMode;
@@ -103,6 +104,13 @@ export function runningWorkBlocker(chatId: string): Extract<ChatDeleteOutcome, {
 	return null;
 }
 
+/** Study Goals evidence must be saved before a linked chat disappears. A
+ * capture failure refuses the delete (nothing is touched) instead of losing it. */
+export function evidenceCaptureBlocker(chatId: string): Extract<ChatDeleteOutcome, { code: "evidence_capture_failed" }> | null {
+	const error = studyGoalsCaptureBeforeDelete(chatId);
+	return error ? { ok: false, status: 500, code: "evidence_capture_failed", error } : null;
+}
+
 export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): Promise<ChatDeleteOutcome> {
 	if (!stores.chatStore.getChat(chatId)) {
 		return { ok: false, status: 404, code: "not_found", error: "No such session" };
@@ -129,6 +137,8 @@ export async function deleteChatSession(chatId: string, mode: ChatDeleteMode): P
 	// Recheck immediately before the synchronous purge, with no await gap.
 	const lateBlocker = runningWorkBlocker(chatId);
 	if (lateBlocker) return lateBlocker;
+	const captureBlocker = evidenceCaptureBlocker(chatId);
+	if (captureBlocker) return captureBlocker;
 
 	return finishChatDeletion(chatId, mode);
 }
@@ -164,6 +174,8 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 	const blocker = runningWorkBlocker(chatId);
 	if (blocker) return blocker;
 	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
+	const captureBlocker = evidenceCaptureBlocker(chatId);
+	if (captureBlocker) return captureBlocker;
 	finishChatRecordDeletion(chatId);
 	// ChatStore can swallow unlink failures. Do not tell source deletion to
 	// discard placement/folders while the conversation still exists.
@@ -181,7 +193,6 @@ function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatD
 
 function finishChatRecordDeletion(chatId: string): number {
 	const jobsRemoved = stores.jobStore.deleteJobsForChat(chatId);
-	studyGoalsBeforeChatDelete(chatId); // evidence outlives the chat
 	if (stores.chatStore.deleteChat(chatId)) {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);

@@ -131,6 +131,8 @@ export interface StudyGoal {
 	status: GoalStatus;
 	/** null = undated goal: scheduled without a deadline boost. */
 	deadline: GoalDeadline | null;
+	/** The learner's zone when the goal was confirmed (used for undated goals and historical rows). */
+	tz?: string;
 	format: { description: string; parts: ExamPart[] };
 	skills: StudySkill[];
 	sourceIds: string[];

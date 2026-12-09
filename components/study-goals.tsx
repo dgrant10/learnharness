@@ -322,7 +322,7 @@ function ConfirmExam({ tz, record, sources, onBack, onDone }: { tz: string; reco
 		try {
 			await api("/api/study-goals/goals", json("POST", {
 				proposalKey: record.key, title, course: course || undefined,
-				deadline: dated ? { date, ...(time ? { time } : {}), tz } : null,
+				deadline: dated ? { date, ...(time ? { time } : {}), tz } : null, tz,
 				format: { description: p.format.description, parts }, skills,
 			}));
 			await onDone();

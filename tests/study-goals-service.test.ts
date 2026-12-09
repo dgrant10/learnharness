@@ -19,12 +19,12 @@ process.env.LH_DATA_DIR = path.join(ROOT, "data");
 after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
 const { stores } = await import("../src/server/stores.ts");
-const { createStudyGoalsService, StudyGoalsError } = await import("../src/server/study-goals.ts");
+const { createStudyGoalsService, createEvidenceHooks, StudyGoalsError } = await import("../src/server/study-goals.ts");
 const { createStudyGoalsStore } = await import("../src/store/study-goals.ts");
 const { deleteChatSession } = await import("../src/server/chats.ts");
 const { STUDY_GOALS_DIR } = await import("../config.ts");
 const native = await import("../src/core/native-messages.ts");
-const { zonedEpoch } = await import("../src/core/study-goals/index.ts");
+const { zonedEpoch, logicalDate } = await import("../src/core/study-goals/index.ts");
 type PiEngine = import("../src/agent/models.ts").PiEngine;
 type LhMessage = import("../src/core/native-messages.ts").LhMessage;
 
@@ -287,6 +287,9 @@ describe("Canvas Study intake", () => {
 		const ch7md = write("files/ch7.docx.md", "Chapter 7 notes");
 		const flagged = write("files/solutions-flagged.md", "ANSWER: 42");
 		const quarantined = write("files/_Answer-Keys/sol.md", "ANSWER: 7");
+		const stringFlag = write("files/key-string-flag.md", "ANSWER: 9");
+		const link = path.join(exam, "files", "innocent-notes.md");
+		fs.symlinkSync(quarantined, link); // recorded path looks fine; the real path is an answer key
 		const outside = path.join(os.tmpdir(), "not-allowed.md");
 		fs.writeFileSync(path.join(exam, "exam-manifest.json"), JSON.stringify({
 			schemaVersion: 1,
@@ -297,6 +300,8 @@ describe("Canvas Study intake", () => {
 				{ id: 2, name: "ch7.docx", localPath: path.join(exam, "files/ch7.docx"), companionMarkdownPath: ch7md },
 				{ id: 3, name: "solutions-flagged.md", localPath: flagged, answerKey: true },
 				{ id: 4, name: "sol.md", localPath: quarantined },
+				{ id: 6, name: "key-string-flag.md", localPath: stringFlag, answerKey: "true" },
+				{ id: 7, name: "innocent-notes.md", localPath: link },
 				{ id: 5, name: "outside.md", localPath: outside },
 			],
 			pages: [],
@@ -304,7 +309,7 @@ describe("Canvas Study intake", () => {
 		const svc = service(null);
 		const result = await svc.importCanvas(exam);
 		assert.deepEqual(result.sources.map((s) => s.name), ["EXAM_BRIEF.md", "ch5.md", "ch7.docx"]);
-		assert.equal(result.canvas?.skippedAnswerKeys, 2);
+		assert.equal(result.canvas?.skippedAnswerKeys, 4, "flagged, _answer-keys path, answerKey \"true\", and a symlink into _answer-keys");
 		assert.deepEqual(result.refused.map((r) => r.name), ["outside.md"], "file-access refusals are reported, not read");
 		const store = createStudyGoalsStore(STUDY_GOALS_DIR);
 		const brief = result.sources.find((s) => s.kind === "canvas-brief")!;
@@ -323,5 +328,93 @@ describe("Canvas Study intake", () => {
 		const svc = service(null);
 		const id = (await svc.importFiles([{ name: "x.txt", bytes: new TextEncoder().encode("unique text for refusal") }])).sources[0]!.id;
 		await assert.rejects(svc.propose([id]), (e: Error & { status?: number }) => e.status === 503);
+	});
+});
+
+describe("review fixes: hooks, deletion, time zones", () => {
+	function countingService() {
+		const store = createStudyGoalsStore(STUDY_GOALS_DIR);
+		let reads = 0;
+		const counted = { ...store, read: () => { reads++; return store.read(); } };
+		const svc = createStudyGoalsService({
+			store: counted,
+			chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), stampSettings: () => {} },
+			proposerEngine: async () => ({ refused: new StudyGoalsError("none", 503) }),
+			convertPdf: async () => ({ kind: "unreadable" }),
+			resolveLearnerPath: (p) => p,
+		});
+		return { svc, reads: () => reads };
+	}
+
+	it("the settle hook returns early for unlinked chats without reading goals.json", () => {
+		const { svc, reads } = countingService();
+		const hooks = createEvidenceHooks(() => svc, () => {});
+		hooks.afterSettle("chat_not_linked_1"); // builds the in-memory index once (may read)
+		const after = reads();
+		for (let i = 0; i < 20; i++) hooks.afterSettle(`chat_not_linked_${i}`);
+		assert.equal(reads(), after, "no goals.json reads for unlinked chats once the index exists");
+		assert.equal(svc.isLinked("chat_not_linked_1"), false);
+	});
+
+	it("the index is invalidated by store writes, so a newly launched chat is linked", () => {
+		const { svc } = countingService();
+		const goal = createStudyGoalsStore(STUDY_GOALS_DIR).read().goals[0]!;
+		const launched = svc.launch({ goalId: goal.id, skillId: goal.skills[0]!.id, type: "practice" }, at("2026-12-10", "09:00"), TZ);
+		assert.equal(svc.isLinked(launched.chatId), true);
+		// Another store instance for the same directory sees it too (shared per-directory index).
+		assert.equal(createStudyGoalsStore(STUDY_GOALS_DIR).linkedChatIds().has(launched.chatId), true);
+	});
+
+	it("logs a given capture failure once", () => {
+		const logs: unknown[][] = [];
+		const failing = { isLinked: () => true, reconcileChat: () => { throw new Error("disk full"); } };
+		const hooks = createEvidenceHooks(() => failing, (...args) => logs.push(args));
+		for (let i = 0; i < 5; i++) hooks.afterSettle(`c${i}`);
+		assert.equal(logs.length, 1);
+		failing.reconcileChat = () => { throw new Error("permission denied"); };
+		hooks.afterSettle("c9");
+		assert.equal(logs.length, 2, "a different failure is logged once too");
+	});
+
+	it("a failed evidence capture aborts chat deletion and keeps the chat", async () => {
+		const { svc } = countingService();
+		const goal = createStudyGoalsStore(STUDY_GOALS_DIR).read().goals[0]!;
+		const launched = svc.launch({ goalId: goal.id, skillId: goal.skills[1]!.id, type: "practice" }, at("2026-12-10", "09:30"), TZ);
+		stores.chatStore.saveMessages(launched.chatId, solvedProblem("pd", at("2026-12-10", "09:35")));
+		const evidenceFile = path.join(STUDY_GOALS_DIR, "evidence.json");
+		const saved = fs.readFileSync(evidenceFile);
+		fs.rmSync(evidenceFile);
+		fs.mkdirSync(evidenceFile); // reads now fail with EISDIR
+		try {
+			const outcome = await deleteChatSession(launched.chatId, "preserve-graph");
+			assert.equal(outcome.ok, false);
+			assert.equal(!outcome.ok && outcome.code, "evidence_capture_failed");
+			assert.equal(!outcome.ok && outcome.status, 500);
+			assert.match(!outcome.ok ? outcome.error : "", /nothing was deleted/);
+			assert.ok(stores.chatStore.getChat(launched.chatId), "the chat survives");
+		} finally {
+			fs.rmSync(evidenceFile, { recursive: true });
+			fs.writeFileSync(evidenceFile, saved);
+		}
+		const retry = await deleteChatSession(launched.chatId, "preserve-graph");
+		assert.equal(retry.ok, true);
+		assert.ok(createStudyGoalsStore(STUDY_GOALS_DIR).readEvidence().some((e) => e.attemptId === `${launched.chatId}:pd`));
+	});
+
+	it("historical rows use the goal's time zone, not the server's", async () => {
+		const bytes = new TextEncoder().encode("Japanese 101 notes for a Tokyo exchange term.");
+		const p = proposer({ title: "JPN 101", date: null, format: { description: "", parts: [] }, skills: [{ key: "kanji", name: "Kanji", weight: 100, partLabels: [], evidence: [] }] });
+		const svc = service(p.engine);
+		const id = (await svc.importFiles([{ name: "jpn.md", bytes }])).sources[0]!.id;
+		const { record } = await svc.propose([id]);
+		const { goal } = svc.confirm({ proposalKey: record.key, title: "JPN 101", deadline: null, tz: "Asia/Tokyo", format: record.proposal.format, skills: record.proposal.skills });
+		assert.equal(goal.tz, "Asia/Tokyo");
+		const ts = Date.parse("2026-12-01T20:00:00Z"); // Tokyo 12-02 05:00; Denver 12-01 13:00
+		const old = stores.chatStore.createChat("Old kanji practice", "practice");
+		stores.chatStore.saveMessages(old.id, solvedProblem("k1", ts));
+		const [row] = svc.mapHistorical(old.id, goal.id, "s1");
+		assert.equal(row!.tz, "Asia/Tokyo");
+		assert.equal(row!.localDate, logicalDate(ts + 2000, "Asia/Tokyo"));
+		assert.equal(row!.localDate, "2026-12-02");
 	});
 });

@@ -31,6 +31,7 @@ import {
 	buildToday,
 	evidenceFromPracticeChat,
 	goalProgress,
+	isAnswerKeyPath,
 	isValidTimeZone,
 	logicalDate,
 	parseCanvasManifest,
@@ -134,6 +135,11 @@ function newGoalId(): string {
 	return `goal_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+/** The goal's zone: its confirmed deadline zone, else the zone it was confirmed in. */
+function goalTimeZone(goal: StudyGoal): string {
+	return goal.deadline?.tz ?? goal.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 function requireTz(tz: string): string {
 	if (!tz || !isValidTimeZone(tz)) throw new StudyGoalsError("Unknown time zone", 400);
 	return tz;
@@ -179,7 +185,9 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		}
 		for (const h of record.historical) {
 			if (h.chatId !== chatId) continue;
-			const tz = record.activities.find((a) => a.chatId === chatId)?.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+			const goal = record.goals.find((g) => g.id === h.goalId);
+			if (!goal) continue;
+			const tz = goalTimeZone(goal);
 			rows.push(...evidenceFromPracticeChat(chatId, chat.messages as LhMessage[], { goalId: h.goalId, skillId: h.skillId, type: "practice", tz }, record.settings.dayStartHour)
 				.map((e) => ({ ...e, attemptId: `${e.attemptId}:historical:${h.goalId}:${h.skillId}`, historical: true as const })));
 		}
@@ -225,6 +233,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const at = new Date(now).toISOString();
 			const sources: StudySource[] = [];
 			const refused: IntakeResult["refused"] = [];
+			let skippedAnswerKeys = manifest.skippedAnswerKeys;
 			// The manifest's own facts are a source too, so the proposer can cite them.
 			const header = [
 				`Canvas exam: ${manifest.exam.title}`,
@@ -246,7 +255,14 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			for (const entry of manifest.entries) {
 				let bytes: Uint8Array;
 				try {
-					bytes = fs.readFileSync(deps.resolveLearnerPath(entry.path));
+					const resolved = deps.resolveLearnerPath(entry.path);
+					// The recorded path was checked by the manifest parser; a symlink
+					// can still lead into an answer-key folder, so check the real path too.
+					if (isAnswerKeyPath(fs.realpathSync(resolved))) {
+						skippedAnswerKeys++;
+						continue;
+					}
+					bytes = fs.readFileSync(resolved);
 				} catch {
 					refused.push({ name: entry.name, error: "Not readable (file access or missing)." });
 					continue;
@@ -261,7 +277,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					importedAt: at, textChars: read.text.length, canvas,
 				}, read.text));
 			}
-			return { sources, refused, canvas: { exam: manifest.exam, course: manifest.course, skippedAnswerKeys: manifest.skippedAnswerKeys } };
+			return { sources, refused, canvas: { exam: manifest.exam, course: manifest.course, skippedAnswerKeys } };
 		},
 
 		/** Cached by source bytes + parser/schema version: a repeat costs no model call. */
@@ -304,7 +320,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				const at = new Date(now).toISOString();
 				const goal: StudyGoal = {
 					id: newGoalId(), title: parsed.title, ...(parsed.course ? { course: parsed.course } : {}), status: "active",
-					deadline: parsed.deadline, format: parsed.format,
+					deadline: parsed.deadline, ...((parsed.tz ?? parsed.deadline?.tz) ? { tz: parsed.tz ?? parsed.deadline!.tz } : {}), format: parsed.format,
 					skills: parsed.skills.map((s, i) => ({ ...s, id: `s${i + 1}`, order: i })),
 					sourceIds: proposal.sourceIds, proposalKey: parsed.proposalKey, mockTarget: r.settings.mockTarget,
 					createdAt: at, confirmedAt: at,
@@ -328,6 +344,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				goal.title = parsed.title;
 				if (parsed.course) goal.course = parsed.course; else delete goal.course;
 				goal.deadline = parsed.deadline;
+				if (parsed.tz) goal.tz = parsed.tz;
 				goal.format = parsed.format;
 				goal.skills = parsed.skills.map((s, i) => {
 					let id = s.id && used.has(s.id) ? s.id : undefined;
@@ -367,10 +384,15 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		},
 
 		/** Idempotent: records evidence from one chat's practice attempts. */
+		/** True when the chat belongs to a study block or a historical mapping (in-memory index). */
+		isLinked(chatId: string): boolean {
+			return store.linkedChatIds().has(chatId);
+		},
+
+		/** Idempotent: records evidence from one chat's practice attempts. Unlinked chats return early without disk reads. */
 		reconcileChat(chatId: string): StudyEvidence[] {
-			const record = store.read();
-			if (!record.activities.some((a) => a.chatId === chatId) && !record.historical.some((h) => h.chatId === chatId)) return [];
-			return store.appendEvidence(chatEvidence(chatId, record));
+			if (!store.linkedChatIds().has(chatId)) return [];
+			return store.appendEvidence(chatEvidence(chatId, store.read()));
 		},
 
 		reconcileAll(): StudyEvidence[] {
@@ -508,18 +530,44 @@ export function studyGoalsService(): StudyGoalsService {
 	return production;
 }
 
-/** Post-settle hook: records evidence from a just-settled chat. Never throws,
- *  never touches routing or prompts; chats with no study block are a no-op. */
-export function studyGoalsAfterSettle(chatId: string): void {
-	try {
-		studyGoalsService().reconcileChat(chatId);
-	} catch (err) {
-		console.error(`[study-goals] evidence capture failed for ${chatId}:`, err);
-	}
+/** The two chat-lifecycle hooks, over an injectable service (test seam). */
+export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLinked" | "reconcileChat">, log: (...args: unknown[]) => void = console.error) {
+	const loggedFailures = new Set<string>();
+	return {
+		/** Post-settle: never throws, never touches routing or prompts. Unlinked
+		 *  chats return from the in-memory index without reading goals.json;
+		 *  each distinct failure message is logged once per process. */
+		afterSettle(chatId: string): void {
+			try {
+				const s = service();
+				if (!s.isLinked(chatId)) return;
+				s.reconcileChat(chatId);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				if (loggedFailures.has(message)) return;
+				loggedFailures.add(message);
+				log(`[study-goals] evidence capture failed (identical failures are not logged again; first seen on ${chatId}):`, err);
+			}
+		},
+		/** Pre-delete: returns an error message when a linked chat's evidence
+		 *  could not be saved; the caller must abort the delete. */
+		beforeDelete(chatId: string): string | null {
+			try {
+				const s = service();
+				if (!s.isLinked(chatId)) return null;
+				s.reconcileChat(chatId);
+				return null;
+			} catch (err) {
+				log(`[study-goals] evidence capture before delete failed for ${chatId}:`, err);
+				return `Couldn't save this session's study-goal progress, so nothing was deleted. Try again. (${err instanceof Error ? err.message : String(err)})`;
+			}
+		},
+	};
 }
 
-/** Synchronous pre-delete capture, so evidence outlives the chat. */
-export const studyGoalsBeforeChatDelete = studyGoalsAfterSettle;
+const productionHooks = createEvidenceHooks(studyGoalsService);
+export const studyGoalsAfterSettle = productionHooks.afterSettle;
+export const studyGoalsCaptureBeforeDelete = productionHooks.beforeDelete;
 
 /** Maps service errors to HTTP; unknown errors become a logged 500. */
 export function studyGoalsErrorResponse(err: unknown): Response {

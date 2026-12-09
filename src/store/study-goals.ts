@@ -42,7 +42,15 @@ export interface StudyGoalsStore {
 	writeProposal(record: ProposalRecord): void;
 	readSourceText(id: string): string | null;
 	writeSourceText(id: string, text: string): void;
+	/** Chat ids linked to a study block or an explicit historical mapping.
+	 *  Served from memory; rebuilt only after a goals.json write through any
+	 *  store instance for the same directory in this process. */
+	linkedChatIds(): ReadonlySet<string>;
 }
+
+/** Per-directory linked-chat index shared by every store instance in the
+ *  process (one writer process; writes invalidate it). */
+const linkedIndex = new Map<string, ReadonlySet<string>>();
 
 const SAFE_KEY = /^[a-zA-Z0-9_-]{1,128}$/;
 
@@ -99,8 +107,19 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 			const record = read();
 			mutate(record);
 			record.version = STUDY_GOALS_SCHEMA_VERSION;
+			linkedIndex.delete(dir);
 			write(goalsFile, record);
+			linkedIndex.delete(dir);
 			return record;
+		},
+		linkedChatIds() {
+			let ids = linkedIndex.get(dir);
+			if (!ids) {
+				const record = read();
+				ids = new Set([...record.activities.map((a) => a.chatId).filter((id): id is string => !!id), ...record.historical.map((h) => h.chatId)]);
+				linkedIndex.set(dir, ids);
+			}
+			return ids;
 		},
 		readEvidence,
 		appendEvidence(rows) {

@@ -6,8 +6,9 @@
  * manifest into the list of local text files Study Goals may read, coded
  * against plugins/canvas-study/src/shared/contracts.ts and exam-bundle.ts on
  * feat/canvas-study. Answer keys are never read: entries flagged
- * `answerKey: true`, and any path with a segment named `_answer-keys`
- * (case-insensitive), are skipped. DOCX/PPTX are read only through the
+ * `answerKey: true` (or the string "true"), and any path with a segment
+ * named `_answer-keys` (case-insensitive), are skipped. The server also
+ * checks each file's real path, so a symlink into such a folder is skipped. DOCX/PPTX are read only through the
  * plugin's companion Markdown; this module never converts them.
  */
 
@@ -32,6 +33,11 @@ export function isAnswerKeyPath(p: string): boolean {
 	return p.split(/[\\/]+/).some((segment) => segment.toLowerCase() === "_answer-keys");
 }
 
+/** answerKey may arrive as a boolean or a string ("true", any case). */
+export function isAnswerKeyFlag(v: unknown): boolean {
+	return v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");
+}
+
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
@@ -49,7 +55,7 @@ export function parseCanvasManifest(raw: unknown): CanvasManifestSummary | { err
 	let skippedAnswerKeys = 0;
 	const consider = (entry: Record<string, unknown>, origin: CanvasManifestEntry["origin"], candidates: unknown[], name: string) => {
 		const paths = candidates.map(str).filter((p): p is string => p !== null);
-		if (entry.answerKey === true || paths.some(isAnswerKeyPath)) {
+		if (isAnswerKeyFlag(entry.answerKey) || paths.some(isAnswerKeyPath)) {
 			skippedAnswerKeys++;
 			return;
 		}

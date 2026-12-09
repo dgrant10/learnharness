@@ -32,5 +32,5 @@ First vertical slice of Study Goals (ACT 301 acceptance fixture). Branch `dgrant
 - Out of scope: automatic activity switching, readiness, timed mock runner (the 80% target is stored and shown only), DOCX.
 - No spaced review of Verified skills yet; they leave Today.
 - Teaching chats record no evidence (only Practice `conclude`).
-- The UI has not been exercised in a browser in this slice; it compiles, lints and type-checks.
+- UI smoke only: `next dev` on an isolated data dir served `/study-goals` (empty state renders, no client errors), `GET /api/study-goals` and `POST /api/study-goals/import` worked. The full proposal → launch flow in the browser needs a configured cheap model and was not exercised.
 - When the Canvas plugin lands on main, add an "Use in Study Goals" handoff from its exam view (it already writes the folder this intake reads).

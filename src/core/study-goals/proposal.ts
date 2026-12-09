@@ -126,8 +126,10 @@ export function parseConfirmation(raw: unknown, sourceIds: readonly string[]): G
 	return {
 		proposalKey, title, ...(course ? { course } : {}), deadline, ...(zone ? { tz: zone } : {}), format: proposal.format,
 		skills: proposal.skills.map((s, i) => {
-			const id = text((rawSkills[i] as Record<string, unknown> | undefined)?.id, 60);
-			return { ...(id ? { id } : {}), name: s.name, ...(s.description ? { description: s.description } : {}), weight: s.weight, partLabels: s.partLabels, evidence: s.evidence };
+			const raw = rawSkills[i] as Record<string, unknown> | undefined;
+			const id = text(raw?.id, 60);
+			const itemType = raw?.itemType === "multiple-choice" || raw?.itemType === "problem" ? raw.itemType : undefined;
+			return { ...(id ? { id } : {}), ...(itemType ? { itemType } : {}), name: s.name, ...(s.description ? { description: s.description } : {}), weight: s.weight, partLabels: s.partLabels, evidence: s.evidence };
 		}),
 	};
 }

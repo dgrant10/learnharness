@@ -20,7 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { ChatKind, ChatRecord, ChatSettings } from "../core/contracts/chat.ts";
-import type { LhMessage } from "../core/native-messages.ts";
+import { nativeInputCause, type LhMessage } from "../core/native-messages.ts";
 import {
 	PROPOSAL_PARSER_VERSION,
 	PROPOSAL_SCHEMA_VERSION,
@@ -33,6 +33,12 @@ import {
 	evidenceFromPracticeChat,
 	goalProgress,
 	isAnswerKeyPath,
+	isSuspiciousStudySourceName,
+	isStudyAnswerKeyName,
+	isEligibleStudySource,
+	teachDatesFor,
+	isCleanSolve,
+	studySkillItemType,
 	isValidTimeZone,
 	logicalDate,
 	parseCanvasManifest,
@@ -43,6 +49,7 @@ import {
 	type CanvasManifestSummary,
 	type GoalProgress,
 	type ProposalRecord,
+	type RehearsalView,
 	type StudyActivity,
 	type StudyEvidence,
 	type StudyGoal,
@@ -55,6 +62,7 @@ import {
 import type { PiEngine } from "../agent/models.ts";
 import { proposeExamScope, type ProposerSource } from "../agent/subagents/goal-proposer.ts";
 import { studyGoalsStore, type StudyGoalsStore } from "../store/study-goals.ts";
+import { completeRehearsalAnswers, generateRehearsal, gradeRehearsal, rehearsalView, type StoredRehearsal } from "./study-rehearsal.ts";
 import { serverNow } from "./clock.ts";
 import { stores } from "./stores.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
@@ -116,6 +124,7 @@ export interface TodayView {
 	progress: GoalProgress[];
 	settings: StudySettings;
 	sources: StudySource[];
+	rehearsals: Record<string, { available: boolean; inProgress: boolean; score?: number }>;
 }
 
 export interface LaunchResult {
@@ -164,7 +173,15 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		let saved = source;
 		store.update((r) => {
 			const existing = r.sources.find((s) => s.id === source.id);
-			if (existing) saved = existing;
+			if (existing) {
+				// A learner can correct a quarantined filename by re-importing
+				// the same bytes under a name eligible for study.
+				if (existing.excluded && isStudyAnswerKeyName(existing.name) && isEligibleStudySource(source)) {
+					existing.name = source.name;
+					existing.excluded = false;
+				}
+				saved = existing;
+			}
 			else r.sources.push(source);
 		});
 		if (saved === source || store.readSourceText(source.id) === null) store.writeSourceText(source.id, text);
@@ -207,6 +224,49 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		return rows;
 	}
 
+	const rehearsalStarts = new Map<string, Promise<StoredRehearsal>>();
+	const rehearsalSubmits = new Map<string, Promise<StoredRehearsal>>();
+	const getEngine = async () => {
+		const engine = await deps.proposerEngine();
+		if ("refused" in engine) throw engine.refused;
+		return engine;
+	};
+	const rehearsalSummary = (rehearsal: StoredRehearsal | null) => {
+		if (!rehearsal?.result) return rehearsal?.previous;
+		const missed = new Set(rehearsal.result.verdicts.filter((row) => !row.correct).map((row) => row.itemId));
+		return { score: rehearsal.result.score, submittedAt: rehearsal.result.submittedAt, missedSkillIds: rehearsal.items.filter((item) => missed.has(item.id)).map((item) => item.skillId) };
+	};
+	const supportsRehearsal = (goal: StudyGoal) => goal.format.parts.some((part) => part.itemType === "multiple-choice" && part.itemCount === 25);
+	const eligibleIds = (record: StudyGoalsRecord, ids: readonly string[]) =>
+		ids.every((id) => isEligibleStudySource(record.sources.find((source) => source.id === id)));
+	const needsConfirmation = (record: StudyGoalsRecord, goal: StudyGoal) =>
+		goal.scopeNeedsConfirmation || !eligibleIds(record, goal.sourceIds);
+	const requireConfirmedScope = (record: StudyGoalsRecord, goal: StudyGoal) => {
+		if (needsConfirmation(record, goal)) throw new StudyGoalsError("Re-confirm the exam plan from eligible sources first.", 409);
+	};
+
+	const rehearsalSources = (record: StudyGoalsRecord, goal: StudyGoal) => record.sources
+		.filter((source) => goal.sourceIds.includes(source.id) && isEligibleStudySource(source))
+		.flatMap((source) => {
+			const text = store.readSourceText(source.id);
+			return text?.trim() ? [{ id: source.id, name: source.name, text }] : [];
+		});
+	const suitableRehearsal = (record: StudyGoalsRecord, goal: StudyGoal, rehearsal: StoredRehearsal) => {
+		const current = record.goals.find((row) => row.id === goal.id);
+		return !!current && !needsConfirmation(record, current) && current.confirmedAt === goal.confirmedAt
+			&& rehearsal.confirmedAt === current.confirmedAt && eligibleIds(record, rehearsal.sourceIds)
+			&& rehearsal.sourceIds.every((id) => current.sourceIds.includes(id));
+	};
+	const schedulingRecord = (record: StudyGoalsRecord, evidence: readonly StudyEvidence[]) => ({
+		...record,
+		goals: record.goals.map((goal) => needsConfirmation(record, goal) ? { ...goal, scopeNeedsConfirmation: true } : goal),
+		rehearsalMisses: Object.fromEntries(record.goals.map((goal) => {
+			const summary = rehearsalSummary(store.readRehearsal(goal.id));
+			const resolved = new Set(evidence.filter((row) => row.goalId === goal.id && row.recordedAt > (summary?.submittedAt ?? "") && isCleanSolve(row)).map((row) => row.skillId));
+			return [goal.id, summary?.missedSkillIds.filter((id) => !resolved.has(id)) ?? []];
+		})),
+	});
+
 	const service = {
 		async importFiles(files: readonly IntakeFile[], now = serverNow()): Promise<IntakeResult> {
 			const sources: StudySource[] = [];
@@ -230,6 +290,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				sources.push(upsertSource({
 					id, name: file.name, kind: read.kind, bytes: byteLength,
 					importedAt: new Date(now).toISOString(), textChars: read.text.length,
+					...(isSuspiciousStudySourceName(file.name) ? { excluded: true } : {}),
 				}, read.text));
 			}
 			return { sources, refused, duplicates };
@@ -314,33 +375,109 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			return { sources, refused, duplicates, canvas: { exam: manifest.exam, course: manifest.course, skippedAnswerKeys } };
 		},
 
+		async startRehearsal(goalId: string, withProblems: boolean, signal?: AbortSignal): Promise<RehearsalView> {
+			const record = store.read();
+			const goal = record.goals.find((candidate) => candidate.id === goalId);
+			if (!goal) throw new StudyGoalsError("Unknown goal.", 404);
+			requireConfirmedScope(record, goal);
+			const existing = store.readRehearsal(goalId);
+			if (existing && !existing.result && existing.publicTextChecked && suitableRehearsal(record, goal, existing)) return rehearsalView(existing);
+			if (!supportsRehearsal(goal)) throw new StudyGoalsError("Confirm a 25-question multiple-choice exam part first.", 400);
+			if (withProblems && !goal.format.parts.some((part) => part.itemType === "problem" && part.itemCount === 3)) {
+				throw new StudyGoalsError("Confirm a three-problem exam part first.", 400);
+			}
+			const running = rehearsalStarts.get(goalId);
+			if (running) return rehearsalView(await running);
+			const sources = rehearsalSources(record, goal);
+			if (!sources.length) throw new StudyGoalsError("Include study material before starting a rehearsal.", 400);
+			const creation = (async () => {
+				const generated = await generateRehearsal(await getEngine(), goal, sources, withProblems, signal);
+				if (!suitableRehearsal(store.read(), goal, generated)) {
+					throw new StudyGoalsError("Source selection changed. Start the rehearsal again.", 409);
+				}
+				generated.previous = rehearsalSummary(existing);
+				store.writeRehearsal(generated);
+				return generated;
+			})();
+			rehearsalStarts.set(goalId, creation);
+			try { return rehearsalView(await creation); } finally { rehearsalStarts.delete(goalId); }
+		},
+
+		async submitRehearsal(goalId: string, id: string, raw: unknown, now: number, signal?: AbortSignal): Promise<RehearsalView> {
+			const record = store.readRehearsal(goalId);
+			if (!record || record.id !== id) throw new StudyGoalsError("Unknown rehearsal.", 404);
+			if (record.result) return rehearsalView(record);
+			const state = store.read();
+			const goal = state.goals.find((row) => row.id === goalId);
+			if (!goal || !record.publicTextChecked || !suitableRehearsal(state, goal, record)) {
+				throw new StudyGoalsError("This rehearsal is no longer available. Start a new rehearsal from eligible sources.", 409);
+			}
+			const answers = completeRehearsalAnswers(record, raw);
+			if (!answers) throw new StudyGoalsError("Answer every question before submitting.", 400);
+			const running = rehearsalSubmits.get(id);
+			if (running) return rehearsalView(await running);
+			const submission = (async () => {
+				const result = await gradeRehearsal(record, answers, now, getEngine, signal);
+				if (store.readRehearsal(goalId)?.id !== id || !suitableRehearsal(store.read(), goal, record)) throw new StudyGoalsError("This rehearsal was released.", 409);
+				const graded = { ...record, result };
+				store.writeRehearsal(graded);
+				return graded;
+			})();
+			rehearsalSubmits.set(id, submission);
+			try { return rehearsalView(await submission); } finally { rehearsalSubmits.delete(id); }
+		},
+
+		setSourceExcluded(id: string, excluded: boolean): StudySource {
+			const record = store.update((r) => {
+				const source = r.sources.find((s) => s.id === id);
+				if (!source) throw new StudyGoalsError("Unknown source.", 404);
+				if (!excluded && isStudyAnswerKeyName(source.name)) {
+					throw new StudyGoalsError("Answer-key filenames are blocked. Rename the study file and re-import it.", 400);
+				}
+				source.excluded = excluded;
+				if (excluded) {
+					for (const goal of r.goals) {
+						if (goal.sourceIds.includes(id)) goal.scopeNeedsConfirmation = true;
+					}
+				}
+			});
+			return record.sources.find((s) => s.id === id)!;
+		},
+
 		/** Cached by source bytes + parser/schema version: a repeat costs no model call. */
 		async propose(sourceIds: readonly string[], signal?: AbortSignal): Promise<{ record: ProposalRecord; cached: boolean }> {
-			const ids = [...new Set(sourceIds)];
+			let ids = [...new Set(sourceIds)];
 			if (ids.length === 0) throw new StudyGoalsError("Import at least one source first.", 400);
 			const record = store.read();
-			const known = ids.map((id) => record.sources.find((s) => s.id === id));
-			if (known.some((s) => !s)) throw new StudyGoalsError("Unknown source.", 404);
+			const requested = ids.map((id) => record.sources.find((s) => s.id === id));
+			if (requested.some((s) => !s)) throw new StudyGoalsError("Unknown source.", 404);
+			const known = requested.filter(isEligibleStudySource);
+			ids = known.map((s) => s.id);
+			if (!ids.length) throw new StudyGoalsError("Include at least one source first.", 400);
 			const key = proposalKeyFor(ids);
-			const cached = store.readProposal(key);
+			const cached = service.readProposal(key);
 			if (cached) return { record: cached, cached: true };
 			const engine = await deps.proposerEngine();
 			if ("refused" in engine) throw engine.refused;
-			const inputs: ProposerSource[] = known.map((s) => ({ id: s!.id, name: s!.name, text: store.readSourceText(s!.id) ?? "" }));
+			const inputs: ProposerSource[] = known.map((s) => ({ id: s.id, name: s.name, text: store.readSourceText(s.id) ?? "" }));
 			const { raw, model } = await proposeExamScope({ engine, sources: inputs, signal, onUsage: deps.onUsage });
+			if (!eligibleIds(store.read(), ids)) {
+				throw new StudyGoalsError("Source selection changed. Propose the exam plan again.", 409);
+			}
 			const saved: ProposalRecord = { key, sourceIds: ids.sort(), createdAt: new Date().toISOString(), model, proposal: sanitizeProposal(raw, ids) };
 			store.writeProposal(saved);
 			return { record: saved, cached: false };
 		},
 
 		readProposal(key: string): ProposalRecord | null {
-			return store.readProposal(key);
+			const proposal = store.readProposal(key);
+			return proposal && eligibleIds(store.read(), proposal.sourceIds) ? proposal : null;
 		},
 
 		/** Confirms a proposal into a goal. A second confirm of the same proposal returns the existing goal. */
 		confirm(body: unknown, now = serverNow()): { goal: StudyGoal; duplicate: boolean } {
 			const key = (body as { proposalKey?: unknown } | null)?.proposalKey;
-			const proposal = typeof key === "string" ? store.readProposal(key) : null;
+			const proposal = typeof key === "string" ? service.readProposal(key) : null;
 			if (!proposal) throw new StudyGoalsError("Unknown proposal.", 404);
 			const parsed = parseConfirmation(body, proposal.sourceIds);
 			if ("error" in parsed) throw new StudyGoalsError(parsed.error, 400);
@@ -371,7 +508,14 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			store.update((r) => {
 				const goal = r.goals.find((g) => g.id === goalId);
 				if (!goal) throw new StudyGoalsError("Unknown goal.", 404);
-				const parsed = parseConfirmation({ ...(body as object), proposalKey: goal.proposalKey }, goal.sourceIds);
+				const key = (body as { proposalKey?: unknown } | null)?.proposalKey;
+				const replacement = typeof key === "string" ? store.readProposal(key) : null;
+				const blocked = needsConfirmation(r, goal);
+				if (blocked && (!replacement || !eligibleIds(r, replacement.sourceIds) || !replacement.sourceIds.every((id) => goal.sourceIds.includes(id)))) {
+					throw new StudyGoalsError("Use a new proposal from this goal's eligible sources to re-confirm.", 409);
+				}
+				const sourceIds = blocked ? replacement!.sourceIds : goal.sourceIds;
+				const parsed = parseConfirmation({ ...(body as object), proposalKey: blocked ? replacement!.key : goal.proposalKey }, sourceIds);
 				if ("error" in parsed) throw new StudyGoalsError(parsed.error, 400);
 				const used = new Set(goal.skills.map((s) => s.id));
 				let next = goal.skills.length + 1;
@@ -386,6 +530,11 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					return { ...s, id, order: i };
 				});
 				goal.confirmedAt = new Date(now).toISOString();
+				if (blocked) {
+					goal.sourceIds = sourceIds;
+					goal.proposalKey = parsed.proposalKey;
+					delete goal.scopeNeedsConfirmation;
+				}
 				updated = goal;
 			});
 			return updated!;
@@ -426,13 +575,29 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		/** Idempotent: records evidence from one chat's practice attempts. Unlinked chats return early without disk reads. */
 		reconcileChat(chatId: string): StudyEvidence[] {
 			if (!store.linkedChatIds().has(chatId)) return [];
-			return store.appendEvidence(chatEvidence(chatId, store.read()));
+			const record = store.read();
+			const evidence = chatEvidence(chatId, record);
+			const activity = record.activities.find((a) => a.chatId === chatId);
+			if (activity?.charged === false) {
+				const messages = deps.chats.getChat(chatId)?.messages as LhMessage[] | undefined;
+				const answered = activity.type === "practice"
+					? messages?.some((m) => m.role === "custom" && (m.customType === "practice-thinking" || m.customType === "plugin-problem-submission"))
+					: messages?.some((m) => m.role === "toolResult" && !m.isError && nativeInputCause(m, messages) === "learner")
+						;
+				if (answered || evidence.some((e) => e.outcome !== "dismissed")) {
+					store.update((r) => {
+						const current = r.activities.find((a) => a.chatId === chatId);
+						if (current) current.charged = true;
+					});
+				}
+			}
+			return store.appendEvidence(evidence);
 		},
 
 		reconcileAll(): StudyEvidence[] {
 			const record = store.read();
 			const ids = new Set([...record.activities.map((a) => a.chatId).filter((id): id is string => !!id), ...record.historical.map((h) => h.chatId)]);
-			return store.appendEvidence([...ids].flatMap((id) => chatEvidence(id, record)));
+			return [...ids].flatMap((id) => service.reconcileChat(id));
 		},
 
 		today(now: number, tz: string): TodayView {
@@ -440,43 +605,77 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			service.reconcileAll();
 			const record = store.read();
 			const evidence = store.readEvidence();
+			const scheduled = schedulingRecord(record, evidence);
 			return {
-				queue: buildToday(record, evidence, now, tz),
-				goals: record.goals,
+				queue: buildToday(scheduled, evidence, now, tz),
+				rehearsals: Object.fromEntries(record.goals.map((goal) => {
+					const saved = store.readRehearsal(goal.id);
+					return [goal.id, { available: supportsRehearsal(goal), inProgress: !!saved && !saved.result, score: rehearsalSummary(saved)?.score }];
+				})),
+				goals: scheduled.goals,
 				progress: record.goals.map((g) => goalProgress(record, evidence, g, now)),
 				settings: record.settings,
 				sources: record.sources,
 			};
 		},
 
+		studyChat(chatId: string): boolean {
+			try {
+				return store.read().activities.some((a) => a.chatId === chatId);
+			} catch {
+				return false;
+			}
+		},
+
+		leaveChat(chatId: string, next: boolean, now: number, tz: string): LaunchResult | null {
+			requireTz(tz);
+			service.reconcileChat(chatId);
+			const activity = store.read().activities.find((a) => a.chatId === chatId);
+			if (!activity) return null;
+			if (activity.charged === false) {
+				store.update((r) => { r.activities = r.activities.filter((a) => a.chatId !== chatId); });
+			}
+			if (!next) return null;
+			const evidence = store.readEvidence();
+			const block = buildToday(schedulingRecord(store.read(), evidence), evidence, now, tz, activity).upcoming[0];
+			return block ? service.launch(block, now, tz, activity) : null;
+		},
+
 		/** Opens (or resumes) the one fixed-kind chat for a block. Topic choice:
-		 *  any skill may be launched; it counts against today's budget. */
-		launch(input: { goalId: string; skillId: string; type?: ActivityType }, now: number, tz: string): LaunchResult {
+		 *  any skill may be launched; only learner work charges the budget. */
+		launch(input: { goalId: string; skillId: string; type?: ActivityType }, now: number, tz: string, omit?: Pick<StudyActivity, "goalId" | "skillId">): LaunchResult {
 			requireTz(tz);
 			const record = store.read();
 			const goal = record.goals.find((g) => g.id === input.goalId);
 			const skill = goal?.skills.find((s) => s.id === input.skillId);
 			if (!goal || !skill) throw new StudyGoalsError("Unknown goal or skill.", 404);
+			requireConfirmedScope(record, goal);
 			const localDate = logicalDate(now, tz, record.settings.dayStartHour);
-			const evidence = store.readEvidence().filter((e) => e.goalId === goal.id);
-			const teachDates = record.activities.filter((a) => a.goalId === goal.id && a.skillId === skill.id && a.type === "teach" && a.status === "open").map((a) => a.localDate);
+			const evidence = store.readEvidence();
+			const teachDates = teachDatesFor(record, goal.id, skill.id);
 			// Without an explicit type, resume today's block for this skill if one exists
 			// (launching a teach block would otherwise flip the derived type to practice).
 			const todays = record.activities.find((a) => a.goalId === goal.id && a.skillId === skill.id && a.localDate === localDate);
-			const type: ActivityType = input.type ?? todays?.type ?? (skillProgress(skill.id, evidence, teachDates).status === "gap" ? "teach" : "practice");
+			const progress = skillProgress(skill.id, evidence.filter((row) => row.goalId === goal.id), teachDates);
+			const recheck = progress.status === "verified";
+			const itemType = studySkillItemType(goal, skill);
+			const queue = buildToday(schedulingRecord(record, evidence), evidence, now, tz, omit);
+			const scheduled = queue.upcoming.find((block) => block.goalId === goal.id && block.skillId === skill.id);
+			const type: ActivityType = recheck || itemType === "multiple-choice" ? "practice"
+				: input.type ?? todays?.type ?? scheduled?.type ?? (progress.status === "gap" ? "teach" : "practice");
 			const id = blockId(localDate, goal.id, skill.id, type);
 			const sources = record.sources.filter((s) => goal.sourceIds.includes(s.id));
 			const title = activityTitle(goal, skill, type);
 			const existing = record.activities.find((a) => a.id === id);
 			const resumed = existing?.chatId ? deps.chats.getChat(existing.chatId) : null;
 			if (existing?.chatId && resumed) {
-				return { activity: existing, chatId: existing.chatId, title, openingText: activityOpeningText(goal, skill, type, existing.minutes, sources), created: false, needsOpening: resumed.messages.length === 0 };
+				return { activity: existing, chatId: existing.chatId, title, openingText: activityOpeningText(goal, skill, type, existing.minutes, sources, existing.recheck), created: false, needsOpening: resumed.messages.length === 0 };
 			}
-			const queued = buildToday(record, store.readEvidence(), now, tz).upcoming.find((b) => b.id === id);
-			const minutes = existing?.minutes ?? queued?.minutes ?? record.settings.blockMinutes;
+			const queued = scheduled?.id === id ? scheduled : undefined;
+			const minutes = existing?.minutes ?? queued?.minutes ?? (recheck ? record.settings.minBlockMinutes : record.settings.blockMinutes);
 			const activity: StudyActivity = existing
 				? { ...existing, status: "launching" }
-				: { id, goalId: goal.id, skillId: skill.id, type, status: "launching", minutes, localDate, tz, launchedAt: new Date(now).toISOString() };
+				: { id, goalId: goal.id, skillId: skill.id, type, status: "launching", charged: false, ...(recheck ? { recheck } : {}), minutes, localDate, tz, launchedAt: new Date(now).toISOString() };
 			delete activity.chatId;
 			store.update((r) => {
 				r.activities = [...r.activities.filter((a) => a.id !== id), activity];
@@ -488,7 +687,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			store.update((r) => {
 				r.activities = r.activities.map((a) => (a.id === id ? opened : a));
 			});
-			return { activity: opened, chatId: chat.id, title: chat.title, openingText: activityOpeningText(goal, skill, type, minutes, sources), created: true, needsOpening: true };
+			return { activity: opened, chatId: chat.id, title: chat.title, openingText: activityOpeningText(goal, skill, type, minutes, sources, opened.recheck), created: true, needsOpening: true };
 		},
 
 		/** Skip: the skill leaves Today until the next logical day. */

@@ -5,10 +5,12 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { serverNow } from "../src/server/clock.ts";
 import {
 	DEFAULT_STUDY_SETTINGS,
 	STUDY_GOALS_SCHEMA_VERSION,
 	buildToday,
+	goalProgress,
 	logicalDate,
 	zonedEpoch,
 	type StudyEvidence,
@@ -78,21 +80,18 @@ describe("48-hour rule", () => {
 	it("exams within 48 h get a first block in deadline order, then normal ranking", () => {
 		const r = record([
 			goal("heavy", "2026-12-12", [["h", 100]]), // 100/4 = 25, outranks everything
-			goal("soon2", "2026-12-10", [["s2", 1]], {}), // within 48h (deadline 12-10 00:00, now 12-08 09:00 = 39h)
+			goal("soon2", "2026-12-10", [["s2", 1]], { deadline: { date: "2026-12-10", time: "08:00", tz: TZ } }), // 47 hours away
 			goal("soon1", "2026-12-09", [["s1", 1]]), // within 48h, earlier
 		]);
 		const q = buildToday(r, [], at("2026-12-08", "09:00"), TZ);
 		assert.deepEqual(q.upcoming.map((b) => [b.goalId, b.reason]), [["soon1", "deadline48h"], ["soon2", "deadline48h"], ["heavy", "gap"]]);
 	});
-	it("a confirmed time moves the deadline (date-only = start of exam day)", () => {
+	it("a confirmed time overrides the date-only cutoff for the 48-hour rule", () => {
 		const now = at("2026-12-08", "06:00");
-		// Date-only: 2026-12-10 00:00 is 42 h away → urgent.
 		const dateOnly = record([goal("g", "2026-12-10", [["a", 1]]), goal("other", "2026-12-20", [["b", 100]])]);
-		assert.deepEqual(buildToday(dateOnly, [], now, TZ).upcoming[0]!.goalId, "g");
-		assert.equal(buildToday(dateOnly, [], now, TZ).upcoming[0]!.reason, "deadline48h");
-		// Confirmed 18:00 start: 60 h away → ranked normally.
-		const timed = record([goal("g", "2026-12-10", [["a", 1]], { deadline: { date: "2026-12-10", time: "18:00", tz: TZ } }), goal("other", "2026-12-20", [["b", 100]])]);
-		assert.deepEqual(buildToday(timed, [], now, TZ).upcoming.map((b) => [b.goalId, b.reason]), [["other", "gap"], ["g", "gap"]]);
+		assert.equal(buildToday(dateOnly, [], now, TZ).upcoming[0]!.goalId, "other");
+		const timed = record([goal("g", "2026-12-10", [["a", 1]], { deadline: { date: "2026-12-10", time: "05:00", tz: TZ } }), dateOnly.goals[1]!]);
+		assert.deepEqual(buildToday(timed, [], now, TZ).upcoming.map((b) => [b.goalId, b.reason]), [["g", "deadline48h"], ["other", "gap"]]);
 	});
 	it("a goal already worked on today does not get a second first-block", () => {
 		const r = record([goal("soon", "2026-12-09", [["a", 1], ["b", 1]]), goal("big", "2026-12-20", [["z", 100]])]);
@@ -104,7 +103,7 @@ describe("48-hour rule", () => {
 
 describe("deadlines, pauses, skips and verified skills", () => {
 	it("past exams leave Today", () => {
-		const r = record([goal("past", "2026-12-08", [["a", 50]]), goal("live", "2026-12-20", [["b", 10]])]);
+		const r = record([goal("past", "2026-12-07", [["a", 50]]), goal("live", "2026-12-20", [["b", 10]])]);
 		const q = buildToday(r, [], at("2026-12-08", "09:00"), TZ);
 		assert.deepEqual(q.upcoming.map((b) => b.goalId), ["live"]);
 	});
@@ -122,7 +121,7 @@ describe("deadlines, pauses, skips and verified skills", () => {
 		assert.deepEqual(buildToday(r, [], at("2026-12-08", "09:00"), TZ).upcoming.map((b) => b.skillId), ["b"]);
 		assert.deepEqual(buildToday(r, [], at("2026-12-09", "09:00"), TZ).upcoming.map((b) => b.skillId), ["a", "b"]);
 	});
-	it("verified skills leave Today; reopened skills return as review", () => {
+	it("recently verified skills wait; reopened skills return as review", () => {
 		const r = record([goal("g", "2026-12-20", [["a", 50]])]);
 		const verified = [ev("g", "a", "2026-12-06", "movedOn"), ev("g", "a", "2026-12-07", "solved")];
 		assert.equal(buildToday(r, verified, at("2026-12-08", "09:00"), TZ).upcoming.length, 0);
@@ -139,7 +138,7 @@ describe("budget and missed days", () => {
 		assert.deepEqual(q.upcoming.map((b) => b.minutes), [10, 10, 10, 10, 5]);
 		assert.equal(q.budgetMinutes, 45);
 	});
-	it("launched minutes count against the budget", () => {
+	it("legacy open blocks retain recorded minutes", () => {
 		const r = record([goal("g", "2026-12-20", [["a", 30], ["b", 25], ["c", 20], ["d", 15], ["e", 10]])]);
 		for (const s of ["x1", "x2", "x3", "x4"]) r.activities.push({ id: s, goalId: "other", skillId: s, type: "practice", chatId: s, status: "open", minutes: 10, localDate: "2026-12-08", tz: TZ, launchedAt: "" });
 		const q = buildToday(r, [], at("2026-12-08", "09:00"), TZ);
@@ -155,5 +154,35 @@ describe("budget and missed days", () => {
 		assert.deepEqual(wednesday.upcoming.map((b) => b.skillId), monday.upcoming.map((b) => b.skillId));
 		assert.ok(wednesday.upcoming.reduce((n, b) => n + b.minutes, 0) <= 45);
 		assert.ok(wednesday.upcoming.every((b) => b.id.startsWith("2026-12-09:")), "block ids are per logical day");
+	});
+});
+
+describe("exam-day and spaced re-check timing", () => {
+	const clock = (instant: string) => serverNow({ NODE_ENV: "test", LH_NOW: instant });
+
+	it("keeps a date-only exam through the last millisecond of its DST transition day", () => {
+		const g = goal("g", "2026-03-08", [["a", 100]]);
+		const r = record([g]);
+		const last = buildToday(r, [], clock("2026-03-09T05:59:59.999Z"), "UTC");
+		assert.equal(last.upcoming[0]?.deadlineAt, clock("2026-03-09T06:00:00Z"));
+		assert.equal(buildToday(r, [], clock("2026-03-09T06:00:00Z"), "UTC").upcoming.length, 0);
+		assert.equal(buildToday(r, [], clock("2026-03-07T05:59:59.999Z"), TZ).upcoming[0]?.reason, "gap");
+		assert.equal(buildToday(r, [], clock("2026-03-07T06:00:00Z"), TZ).upcoming[0]?.reason, "deadline48h");
+	});
+
+	it("returns two logical days after the latest clean solve, gets a deadline boost, and reopens on a miss", () => {
+		const g = goal("g", "2026-12-14", [["a", 60], ["b", 20]]);
+		const r = record([g]);
+		const verified = [ev("g", "a", "2026-12-06", "movedOn"), ev("g", "a", "2026-12-08", "solved")];
+		assert.deepEqual(buildToday(r, verified, clock("2026-12-10T10:59:59Z"), TZ).upcoming.map((block) => block.skillId), ["b"]);
+		const due = buildToday(r, verified, clock("2026-12-10T11:00:00Z"), TZ).upcoming;
+		assert.deepEqual(due.map((block) => [block.skillId, block.type, block.minutes]), [["b", "teach", 10], ["a", "practice", 5]]);
+		const closer = buildToday(r, verified, clock("2026-12-12T08:00:00Z"), TZ).upcoming;
+		assert.equal(closer[0]?.skillId, "a");
+		assert.equal(closer[0]?.reason, "recheck");
+		const cleanAgain = [...verified, ev("g", "a", "2026-12-12", "solved")];
+		assert.ok(buildToday(r, cleanAgain, clock("2026-12-13T16:00:00Z"), TZ).upcoming.every((block) => block.skillId !== "a"));
+		const missed = [...verified, ev("g", "a", "2026-12-12", "surrendered")];
+		assert.equal(goalProgress(r, missed, g, clock("2026-12-13T16:00:00Z")).skills[0]?.status, "reopened");
 	});
 });

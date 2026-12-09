@@ -32,10 +32,8 @@ function chronological(a: StudyEvidence, b: StudyEvidence): number {
  *
  *  The anchor is the latest of: the first attempt, every teaching block
  *  (a re-teach moves it), and every miss. Verified needs a clean solve on a
- *  later local day than the anchor; a re-teach or miss after a verification
- *  clears it until a clean solve lands on a later day again. Within one day
- *  the order of teach/miss/solve does not matter: a same-day solve can never
- *  clear "later day", and a same-day teach or miss always clears it. */
+ *  later local day than the anchor. A miss clears verification. Teaching
+ *  can move the anchor when a skill still needs verification. */
 export function skillProgress(skillId: string, evidence: readonly StudyEvidence[], teachDates: readonly string[] = []): SkillProgress {
 	const rows = evidence.filter((e) => e.skillId === skillId).sort(chronological);
 	type Event = { localDate: string; teach: true } | { localDate: string; teach: false; row: StudyEvidence };
@@ -48,8 +46,7 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 	let everVerified = false;
 	for (const event of events) {
 		if (event.teach) {
-			anchor = event.localDate; // events are chronological, so this only moves forward
-			verified = false;
+			if (!verified) anchor = event.localDate;
 			continue;
 		}
 		const e = event.row;
@@ -66,5 +63,6 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 	}
 	const attempts = rows.filter((e) => e.outcome !== "dismissed").length;
 	const status: SkillStatus = verified ? "verified" : everVerified ? "reopened" : attempts > 0 || teachDates.length > 0 ? "learning" : "gap";
-	return { skillId, status, attempts, lastLocalDate: rows.length ? rows[rows.length - 1]!.localDate : null };
+	const lastClean = rows.findLast(isCleanSolve);
+	return { skillId, status, attempts, lastLocalDate: rows.at(-1)?.localDate ?? null, ...(lastClean ? { lastCleanLocalDate: lastClean.localDate } : {}) };
 }

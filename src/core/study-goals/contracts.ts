@@ -32,7 +32,7 @@ export interface StudySettings {
 	minBlockMinutes: number;
 	/** Logical-day rollover hour (flashcards dayBounds semantics). */
 	dayStartHour: number;
-	/** Mock-exam target score (fraction). Displayed only in this slice. */
+	/** Rehearsal target score (fraction). */
 	mockTarget: number;
 }
 
@@ -50,6 +50,8 @@ export interface StudySource {
 	importedAt: string;
 	/** Converted text the proposer read (kept so a re-proposal needs no re-parse). */
 	textChars: number;
+	excluded?: boolean;
+	suspiciousName?: boolean;
 	canvas?: { examSlug: string; courseCode: string | null; manifestPath: string };
 }
 
@@ -103,8 +105,8 @@ export interface ProposalRecord {
 
 // ─── Goals ──────────────────────────────────────────────────────────────────
 
-/** A confirmed deadline. Date-only deadlines fall at the start of the exam
- * day (00:00 in tz) unless a time is confirmed. */
+/** A confirmed deadline. Date-only deadlines fall at the end of the exam
+ * day (next midnight in tz) unless a time is confirmed. */
 export interface GoalDeadline {
 	date: string;
 	time?: string;
@@ -120,6 +122,7 @@ export interface StudySkill {
 	partLabels: string[];
 	evidence: SourceEvidence[];
 	order: number;
+	itemType?: "multiple-choice" | "problem";
 }
 
 export type GoalStatus = "active" | "paused";
@@ -163,6 +166,9 @@ export interface StudyActivity {
 	localDate: string;
 	tz: string;
 	launchedAt: string;
+	/** Older activities omit this field and retain their recorded usage. */
+	charged?: boolean;
+	recheck?: boolean;
 }
 
 export type AttemptOutcome = "solved" | "solvedWithHints" | "movedOn" | "surrendered" | "dismissed";
@@ -208,6 +214,8 @@ export interface StudyGoalsRecord {
 	activities: StudyActivity[];
 	snoozes: StudySnooze[];
 	historical: HistoricalMapping[];
+	/** Derived priority signals from the latest submitted rehearsal. */
+	rehearsalMisses?: Record<string, string[]>;
 }
 
 /** data/study-goals/evidence.json */
@@ -220,7 +228,7 @@ export interface StudyEvidenceRecord {
 
 export type SkillStatus = "gap" | "learning" | "reopened" | "verified";
 
-export type BlockReason = "deadline48h" | "gap" | "review";
+export type BlockReason = "deadline48h" | "gap" | "review" | "recheck";
 
 export interface TodayBlock {
 	/** Stable id; equals the activity id once launched. */
@@ -234,6 +242,7 @@ export interface TodayBlock {
 	deadlineAt: number | null;
 	/** Set when this block was already launched today. */
 	chatId?: string;
+	recheck?: boolean;
 }
 
 export interface TodayQueue {
@@ -252,6 +261,7 @@ export interface SkillProgress {
 	status: SkillStatus;
 	attempts: number;
 	lastLocalDate: string | null;
+	lastCleanLocalDate?: string;
 }
 
 export interface GoalProgress {
@@ -264,4 +274,26 @@ export interface GoalProgress {
 	/** Epoch ms, null when undated. */
 	deadlineAt: number | null;
 	past: boolean;
+}
+
+export type RehearsalItem =
+	| { id: string; skillId: string; kind: "multiple-choice"; question: string; choices: string[] }
+	| { id: string; skillId: string; kind: "problem"; question: string };
+
+export interface RehearsalVerdict {
+	itemId: string;
+	correct: boolean;
+	solution: string;
+}
+
+export interface RehearsalResult {
+	submittedAt: string;
+	score: number;
+	verdicts: RehearsalVerdict[];
+}
+
+export interface RehearsalView {
+	id: string;
+	items: RehearsalItem[];
+	result?: RehearsalResult;
 }

@@ -18,6 +18,7 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "lh-study-goals-"));
 process.env.LH_DATA_DIR = path.join(ROOT, "data");
 after(() => fs.rmSync(ROOT, { recursive: true, force: true }));
 
+const { serverNow } = await import("../src/server/clock.ts");
 const { stores } = await import("../src/server/stores.ts");
 const { createStudyGoalsService, createEvidenceHooks, StudyGoalsError } = await import("../src/server/study-goals.ts");
 const { createStudyGoalsStore } = await import("../src/store/study-goals.ts");
@@ -145,7 +146,7 @@ describe("ACT 301 acceptance: import → propose → confirm → Today", () => {
 	it("builds a budgeted Today queue: 45 min, heaviest skills first", () => {
 		const view = svc.today(at("2026-12-08", "09:00"), TZ);
 		assert.equal(view.queue.budgetMinutes, 45);
-		assert.deepEqual(view.queue.upcoming.map((b) => [b.skillId, b.type, b.minutes]), [["s3", "teach", 10], ["s4", "teach", 10], ["s1", "teach", 10], ["s2", "teach", 10]]);
+		assert.deepEqual(view.queue.upcoming.map((b) => [b.skillId, b.type, b.minutes]), [["s3", "practice", 10], ["s4", "practice", 10], ["s1", "teach", 10], ["s2", "teach", 10]]);
 		assert.equal(view.progress[0]!.verified, 0);
 		assert.equal(view.goals[0]!.mockTarget, 0.8);
 	});
@@ -161,32 +162,32 @@ describe("ACT 301 acceptance: import → propose → confirm → Today", () => {
 		const q = svc.today(at("2026-12-08", "09:00"), TZ).queue;
 		// ACT s3 = 60/6 = 10; Stats = 100/30 = 3.3; ACT s4 = 15/6 = 2.5
 		assert.deepEqual(q.upcoming.slice(0, 3).map((b) => `${b.goalId === goalId ? "act" : "stats"}:${b.skillId}`), ["act:s3", "stats:s1", "act:s4"]);
-		// Two days before: ACT is within 48 h → its top block first.
-		const near = svc.today(at("2026-12-12", "09:00"), TZ).queue;
+		// The day before: ACT is within 48 h → its top block first.
+		const near = svc.today(at("2026-12-13", "09:00"), TZ).queue;
 		assert.equal(near.upcoming[0]!.goalId, goalId);
 		assert.equal(near.upcoming[0]!.reason, "deadline48h");
 		// After the exam, ACT leaves Today.
-		const afterExam = svc.today(at("2026-12-14", "09:00"), TZ).queue;
+		const afterExam = svc.today(at("2026-12-15", "00:00"), TZ).queue;
 		assert.ok(afterExam.upcoming.every((b) => b.goalId !== goalId));
 	});
 
 	it("launch opens one fixed-kind chat per block, with the opening text; relaunch resumes it", () => {
 		const now = at("2026-12-08", "09:05");
-		const teach = svc.launch({ goalId, skillId: "s3" }, now, TZ);
+		const teach = svc.launch({ goalId, skillId: "s1" }, now, TZ);
 		assert.equal(teach.created, true);
 		assert.equal(teach.activity.type, "teach");
 		assert.equal(stores.chatStore.getChat(teach.chatId)?.kind, undefined, "teach chats keep the absent kind");
-		assert.match(teach.openingText, /Teach me: Cumulative concepts/);
-		assert.match(teach.openingText, /60% of the exam/);
+		assert.match(teach.openingText, /Teach me: Chapter 5 problems/);
+		assert.match(teach.openingText, /13% of the exam/);
 		const practice = svc.launch({ goalId, skillId: "s4", type: "practice" }, now, TZ);
 		assert.equal(stores.chatStore.getChat(practice.chatId)?.kind, "practice");
 		assert.equal(practice.activity.id, `2026-12-08:${goalId}:s4:practice`);
-		const again = svc.launch({ goalId, skillId: "s3" }, now, TZ);
+		const again = svc.launch({ goalId, skillId: "s1" }, now, TZ);
 		assert.equal(again.created, false);
 		assert.equal(again.chatId, teach.chatId);
 		assert.equal(again.needsOpening, true, "empty chat still needs its opening message");
 		const view = svc.today(now, TZ);
-		assert.equal(view.queue.usedMinutes, 20);
+		assert.equal(view.queue.usedMinutes, 0);
 		assert.equal(view.queue.done.length, 2);
 	});
 
@@ -416,5 +417,97 @@ describe("review fixes: hooks, deletion, time zones", () => {
 		assert.equal(row!.tz, "Asia/Tokyo");
 		assert.equal(row!.localDate, logicalDate(ts + 2000, "Asia/Tokyo"));
 		assert.equal(row!.localDate, "2026-12-02");
+	});
+});
+
+describe("exam-ready Study Goals", () => {
+	const testNow = () => serverNow({ NODE_ENV: "test", LH_NOW: "2026-12-10T16:00:00Z" });
+	let goalId: string;
+	let keyId: string;
+	let pastId: string;
+	let svc: ReturnType<typeof service>;
+
+	it("warns on suspicious uploads and filters them before proposal and opening text", async () => {
+		const material = Buffer.from("ACT course scope: Excel NPV, IRR, and PMT.");
+		const sourceId = createHash("sha256").update(material).digest("hex");
+		const proposal = actProposal(sourceId);
+		const { engine } = proposer(proposal);
+		svc = service(engine);
+		const intake = await svc.importFiles([
+			{ name: "ACT notes.md", bytes: material },
+			{ name: "_answer-keys/final-solutions.md", bytes: Buffer.from("PRIVATE KEY EXCERPT") },
+			{ name: "Past Exam.md", bytes: Buffer.from("EXCLUDED PAST EXAM") },
+		], testNow());
+		keyId = intake.sources[1]!.id;
+		pastId = intake.sources[2]!.id;
+		assert.ok(intake.sources.slice(1).every((source) => source.suspiciousName && source.excluded));
+		const { record } = await svc.propose([sourceId, keyId, pastId]);
+		assert.deepEqual(record.sourceIds, [sourceId]);
+		const { goal } = svc.confirm({ ...proposal, proposalKey: record.key, deadline: { date: "2026-12-14", tz: TZ } }, testNow());
+		goalId = goal.id;
+		// A legacy plan may already cite a source that was subsequently excluded.
+		createStudyGoalsStore(STUDY_GOALS_DIR).update((state) => {
+			const saved = state.goals.find((row) => row.id === goalId)!;
+			saved.sourceIds.push(keyId, pastId);
+			saved.skills[3]!.evidence.unshift({ sourceId: keyId, quote: "PRIVATE KEY EXCERPT" }, { sourceId: pastId, quote: "EXCLUDED PAST EXAM" });
+		});
+		const opening = svc.launch({ goalId, skillId: "s4" }, testNow(), TZ);
+		assert.equal(opening.activity.type, "practice");
+		assert.match(opening.openingText, /multiple-choice/);
+		assert.match(opening.openingText, /including the relevant Excel functions/);
+		assert.match(opening.openingText, /including Excel functions \(NPV, IRR, PMT\)/);
+		assert.doesNotMatch(opening.openingText, /PRIVATE KEY|EXCLUDED PAST EXAM/);
+		svc.setSourceExcluded(pastId, false);
+		assert.match(svc.launch({ goalId, skillId: "s4" }, testNow(), TZ).openingText, /EXCLUDED PAST EXAM/);
+		svc.setSourceExcluded(pastId, true);
+		assert.match(svc.launch({ goalId, skillId: "s1" }, testNow(), TZ).openingText, /worked-problem exam format for Chapters 5 and 7/);
+	});
+
+	it("charges exactly once after a Practice answer and releases an abandoned block", () => {
+		const now = testNow();
+		const initial = svc.today(now, TZ).queue.usedMinutes;
+		const block = svc.launch({ goalId, skillId: "s4" }, now, TZ);
+		stores.chatStore.saveMessages(block.chatId, [native.newUserMessage(block.openingText)]);
+		assert.equal(svc.today(now, TZ).queue.usedMinutes, initial);
+		stores.chatStore.saveMessages(block.chatId, [native.newUserMessage(block.openingText), ...solvedProblem("budget", now).slice(0, 3)]);
+		assert.equal(svc.today(now, TZ).queue.usedMinutes, initial + block.activity.minutes);
+		assert.equal(svc.today(now, TZ).queue.usedMinutes, initial + block.activity.minutes);
+		const abandoned = svc.launch({ goalId, skillId: "s1" }, now, TZ);
+		assert.equal(svc.leaveChat(abandoned.chatId, false, now, TZ), null);
+		assert.ok(stores.chatStore.getChat(abandoned.chatId));
+		assert.equal(svc.studyChat(abandoned.chatId), false);
+		assert.equal(svc.today(now, TZ).queue.usedMinutes, initial + block.activity.minutes);
+	});
+
+	it("freezes questions across restart, withholds the key, and grades only after complete submission", async () => {
+		const multipleChoice = Array.from({ length: 25 }, (_, index) => ({
+			skillId: "s4", question: `Excel question ${index + 1}?`, choices: ["A", "B", "C", "D"],
+			correctChoice: 0, solution: "PRIVATE REHEARSAL KEY",
+		}));
+		const problems = Array.from({ length: 3 }, (_, index) => ({
+			skillId: "s1", question: `Chapter 5 problem ${index + 1}?`, solution: "PRIVATE WORKED SOLUTION",
+		}));
+		const fake = createFauxCore({});
+		fake.setResponses([
+			() => fauxAssistantMessage([fauxToolCall("submit_rehearsal", { multipleChoice, problems })], { stopReason: "toolUse" }),
+			() => fauxAssistantMessage([fauxToolCall("submit_worked_grades", { verdicts: [26, 27, 28].map((n) => ({ itemId: `q${n}`, correct: true })) })], { stopReason: "toolUse" }),
+		]);
+		const engine: PiEngine = { model: fake.getModel(), streamFn: fake.streamSimple };
+		const rehearsal = await service(engine).startRehearsal(goalId, true);
+		assert.equal(rehearsal.items.length, 28);
+		assert.doesNotMatch(JSON.stringify(rehearsal), /PRIVATE|correctChoice|verdict|solution/);
+		const stored = createStudyGoalsStore(STUDY_GOALS_DIR).readRehearsal(goalId);
+		assert.ok(stored);
+		assert.ok(!stored.sourceIds.includes(keyId) && !stored.sourceIds.includes(pastId));
+		assert.deepEqual(await service(null).startRehearsal(goalId, false), rehearsal);
+		await assert.rejects(service(null).submitRehearsal(goalId, rehearsal.id, {}, testNow()), /Answer every question/);
+		const evidenceBefore = createStudyGoalsStore(STUDY_GOALS_DIR).readEvidence();
+		const answers = Object.fromEntries(rehearsal.items.map((item, index) => [item.id, item.kind === "problem" ? "my work" : index === 0 ? "1" : "0"]));
+		const submitted = await service(engine).submitRehearsal(goalId, rehearsal.id, answers, testNow());
+		assert.equal(submitted.result?.score, 0.97);
+		assert.equal(submitted.result?.verdicts[0]?.correct, false);
+		assert.equal(submitted.result?.verdicts[0]?.solution, "PRIVATE REHEARSAL KEY");
+		assert.deepEqual(await service(null).submitRehearsal(goalId, rehearsal.id, {}, testNow()), submitted);
+		assert.deepEqual(createStudyGoalsStore(STUDY_GOALS_DIR).readEvidence(), evidenceBefore);
 	});
 });

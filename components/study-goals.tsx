@@ -18,6 +18,8 @@ import type {
 	SkillStatus,
 	StudyGoal,
 	StudySettings,
+	StudySkill,
+	RehearsalView,
 	StudySource,
 	TodayBlock,
 	TodayQueue,
@@ -34,7 +36,10 @@ interface TodayView {
 	progress: GoalProgress[];
 	settings: StudySettings;
 	sources: StudySource[];
+	rehearsals: Record<string, RehearsalSummary>;
 }
+
+interface RehearsalSummary { available: boolean; inProgress: boolean; score?: number }
 
 const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -132,7 +137,8 @@ export function StudyGoalsScreen() {
 							)}
 							{view.goals.map((goal) => (
 								<ExamPath key={goal.id} goal={goal} progress={view.progress.find((p) => p.goalId === goal.id)} now={now} busy={busy}
-									tz={tz} sourceName={(id) => view.sources.find((x) => x.id === id)?.name ?? "source"} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)} />
+									tz={tz} sourceName={(id) => view.sources.find((x) => x.id === id)?.name ?? "source"} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)}
+									sources={view.sources.filter((source) => goal.sourceIds.includes(source.id))} onRefresh={refresh} rehearsal={view.rehearsals[goal.id]} />
 							))}
 						</>
 					)}
@@ -190,7 +196,7 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 							<div className="min-w-0 flex-1">
 								<p className="truncate font-medium">{skill?.name ?? b.skillId}</p>
 								<p className="truncate text-xs text-muted-foreground">
-									{b.type === "teach" ? "Learn" : "Practice"} · {b.minutes} min · {goalLabel(goal)}
+									{b.recheck ? "Practice re-check" : b.type === "teach" ? "Learn" : "Practice"} · {b.minutes} min · {goalLabel(goal)}
 									{b.reason === "deadline48h" ? ` · exam ${countdown(b.deadlineAt, now).toLowerCase()}` : b.reason === "review" ? " · review" : ""}
 								</p>
 							</div>
@@ -205,8 +211,8 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 	);
 }
 
-function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause, onSave }: {
-	goal: StudyGoal; progress?: GoalProgress; now: number; busy: string | null; tz: string; sourceName: (id: string) => string;
+function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause, onSave, sources, onRefresh, rehearsal }: {
+	goal: StudyGoal; sources: StudySource[]; onRefresh: () => Promise<void>; rehearsal?: RehearsalSummary; progress?: GoalProgress; now: number; busy: string | null; tz: string; sourceName: (id: string) => string;
 	onLaunch: (skillId: string, type?: "teach" | "practice") => void; onPause: () => void; onSave: (body: unknown) => Promise<void>;
 }) {
 	const [editing, setEditing] = useState(false);
@@ -216,7 +222,7 @@ function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause
 			<GoalForm
 				ariaLabel={`Edit ${goal.title}`} testId="study-edit" heading="Edit date and scope"
 				intro="Change the date, format or skills. Skills you keep stay linked to their progress."
-				initial={{ title: goal.title, course: goal.course ?? "", dated: goal.deadline !== null, date: goal.deadline?.date ?? "", time: goal.deadline?.time ?? "", formatDescription: goal.format.description, parts: goal.format.parts, skills: goal.skills.map((k) => ({ id: k.id, name: k.name, description: k.description, weight: k.weight, partLabels: k.partLabels, evidence: k.evidence })) }}
+				initial={{ title: goal.title, course: goal.course ?? "", dated: goal.deadline !== null, date: goal.deadline?.date ?? "", time: goal.deadline?.time ?? "", formatDescription: goal.format.description, parts: goal.format.parts, skills: goal.skills.map((k) => ({ id: k.id, name: k.name, description: k.description, weight: k.weight, itemType: k.itemType, partLabels: k.partLabels, evidence: k.evidence })) }}
 				dateNote={goal.deadline ? undefined : <p className="mt-0.5 text-xs text-muted-foreground">This goal has no date yet. Untick "No date yet" and pick one to boost it as the exam gets close.</p>}
 				sourceName={sourceName} tz={goal.deadline?.tz ?? goal.tz ?? tz} submitLabel="Save" backLabel="Cancel"
 				onSubmit={async (body) => { await onSave(body); setEditing(false); }} onBack={() => setEditing(false)}
@@ -239,11 +245,16 @@ function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause
 				</Button>
 			</div>
 			<div className="mt-3">
-				<div className="flex justify-between text-xs text-muted-foreground"><span>Verified {verifiedPct}% of points</span><span>Mock target {Math.round(goal.mockTarget * 100)}%</span></div>
+				<div className="flex justify-between text-xs text-muted-foreground"><span>Verified {verifiedPct}% of points</span></div>
 				<div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={verifiedPct} aria-valuemin={0} aria-valuemax={100}>
 					<div className="h-full rounded-full bg-primary" style={{ width: `${verifiedPct}%` }} />
 				</div>
 			</div>
+			{(rehearsal?.available || rehearsal?.inProgress || rehearsal?.score !== undefined) &&
+				<RehearsalPanel goal={goal} summary={rehearsal} onRefresh={onRefresh} />}
+			{sources.length > 0 && <details className="mt-3 text-sm"><summary>Sources</summary>
+				<StudySourceRows sources={sources} onToggle={async () => onRefresh()} />
+			</details>}
 			<ol className="mt-4 flex flex-col">
 				{goal.skills.map((skill, i) => {
 					const status = progress?.skills.find((s) => s.skillId === skill.id)?.status ?? "gap";
@@ -271,7 +282,7 @@ function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause
 
 // ─── Add exam: import → proposal → confirm ──────────────────────────────────
 
-interface DraftSkill { id?: string; name: string; description?: string; weight: number; partLabels: string[]; evidence: ExamProposal["skills"][number]["evidence"] }
+interface DraftSkill { id?: string; itemType?: StudySkill["itemType"]; name: string; description?: string; weight: number; partLabels: string[]; evidence: ExamProposal["skills"][number]["evidence"] }
 
 function AddExam({ tz, onCancel, onDone }: { tz: string; onCancel: () => void; onDone: () => Promise<void> }) {
 	const [sources, setSources] = useState<StudySource[]>([]);
@@ -335,10 +346,10 @@ function AddExam({ tz, onCancel, onDone }: { tz: string; onCancel: () => void; o
 					</label>
 					<Button variant="outline" size="sm" disabled={busy !== null || !folder.trim()} onClick={() => void canvas()}>Read folder</Button>
 				</div>
-				{sources.length > 0 && <ul className="text-sm">{sources.map((s) => <li key={s.id} className="truncate">· {s.name} <span className="text-xs text-muted-foreground">({s.kind})</span></li>)}</ul>}
+				{sources.length > 0 && <StudySourceRows sources={sources} disabled={busy !== null} onToggle={(updated) => setSources((prev) => prev.map((source) => source.id === updated.id ? updated : source))} />}
 				{notices.map((n) => <p key={n} className="text-xs text-muted-foreground">{n}</p>)}
 				{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-				<div><Button disabled={busy !== null || sources.length === 0} onClick={() => void propose()}>{busy === "propose" ? "Reading…" : "Propose exam plan"}</Button></div>
+				<div><Button disabled={busy !== null || sources.every((source) => source.excluded)} onClick={() => void propose()}>{busy === "propose" ? "Reading…" : "Propose exam plan"}</Button></div>
 			</div>
 		</section>
 	);
@@ -447,6 +458,14 @@ function GoalForm({ ariaLabel, testId, heading, intro, initial, dateEvidence, no
 						<li key={i} className="text-sm">
 							<div className="flex items-center gap-2">
 								<Input className="flex-1" value={s.name} aria-label="Skill" onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+								<select className="rounded-md border bg-background px-2 py-1" aria-label="Skill exam format" value={s.itemType ?? ""} onChange={(e) => {
+									const value = e.target.value;
+									setSkills(skills.map((row, index) => index === i ? { ...row, itemType: value === "multiple-choice" || value === "problem" ? value : undefined } : row));
+								}}>
+									<option value="">From exam part</option>
+									<option value="multiple-choice">Multiple choice</option>
+									<option value="problem">Worked problem</option>
+								</select>
 								<Input type="number" className="w-20" value={s.weight} aria-label="Weight %" onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
 								<Button variant="ghost" size="icon" aria-label={`Remove ${s.name}`} onClick={() => setSkills(skills.filter((_, j) => j !== i))}><XIcon className="size-4" /></Button>
 							</div>
@@ -470,6 +489,115 @@ function GoalForm({ ariaLabel, testId, heading, intro, initial, dateEvidence, no
 				<Button disabled={busy || (dated && !date) || weightsBlocked} onClick={() => void submit()} data-testid={submitTestId}>{submitLabel}</Button>
 				<Button variant="ghost" onClick={onBack}>{backLabel}</Button>
 			</div>
+		</section>
+	);
+}
+
+function StudySourceRows({ sources, onToggle, disabled }: {
+	sources: StudySource[];
+	onToggle: (source: StudySource) => void | Promise<void>;
+	disabled?: boolean;
+}) {
+	const [pending, setPending] = useState<string>();
+	const [error, setError] = useState<string>();
+	async function toggle(source: StudySource) {
+		setPending(source.id);
+		setError(undefined);
+		try {
+			await onToggle(await api<StudySource>("/api/study-goals/sources", json("PATCH", {
+				id: source.id, excluded: !source.excluded,
+			})));
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : String(failure));
+		} finally {
+			setPending(undefined);
+		}
+	}
+
+	return (
+		<>
+			<ul className="text-sm">{sources.map((source) => (
+				<li key={source.id} className="flex items-center gap-2 py-1">
+					<div className="min-w-0 flex-1 break-words">
+						{source.name} <span className="text-xs text-muted-foreground">· {source.excluded ? "Excluded" : "Included"}</span>
+						{source.suspiciousName && <p className="text-xs text-warning">Filename looks like a past exam or solution.</p>}
+					</div>
+					<Button variant="outline" size="sm" disabled={disabled || pending !== undefined} onClick={() => void toggle(source)}>
+						{source.excluded ? "Include" : "Exclude"}
+					</Button>
+				</li>
+			))}</ul>
+			{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+		</>
+	);
+}
+
+function RehearsalPanel({ goal, summary, onRefresh }: {
+	goal: StudyGoal;
+	summary: RehearsalSummary;
+	onRefresh: () => Promise<void>;
+}) {
+	const [view, setView] = useState<RehearsalView>();
+	const [answers, setAnswers] = useState<Record<string, string>>({});
+	const [withProblems, setWithProblems] = useState(false);
+	const [pending, setPending] = useState(false);
+	const [error, setError] = useState<string>();
+
+	async function request(submit: boolean) {
+		setError(undefined);
+		setPending(true);
+		try {
+			const payload = submit && view ? { id: view.id, answers } : { withProblems };
+			const next = await api<RehearsalView>("/api/study-goals/rehearsal", json("POST", { goalId: goal.id, ...payload }));
+			if (next.id !== view?.id) setAnswers({});
+			setView(next);
+			await onRefresh();
+		} catch (failure) {
+			setError(failure instanceof Error ? failure.message : String(failure));
+		} finally {
+			setPending(false);
+		}
+	}
+	const score = view?.result?.score ?? summary.score;
+	const answering = view && !view.result;
+	return (
+		<section aria-label="Exam rehearsal" className="mt-4 rounded-lg border p-3">
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<h3 className="text-sm font-medium">Exam rehearsal</h3>
+				<p className="text-xs text-muted-foreground">{score === undefined ? "No score yet" : `Latest score ${Math.round(score * 100)}%`} · Target {Math.round(goal.mockTarget * 100)}%</p>
+			</div>
+			{!answering && (summary.available || summary.inProgress) && <div className="mt-2 flex flex-wrap items-center gap-3">
+				<Button size="sm" disabled={pending} onClick={() => void request(false)}>
+					{pending ? "Preparing…" : summary.inProgress ? "Resume rehearsal" : "Start 25-question rehearsal"}
+				</Button>
+				{!summary.inProgress && goal.format.parts.some((part) => part.itemType === "problem" && part.itemCount === 3) &&
+					<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={withProblems} onChange={(event) => setWithProblems(event.target.checked)} /> Include 3 worked problems</label>}
+			</div>}
+			{view && <ol className="mt-3 list-decimal space-y-4 pl-5 text-sm">
+				{view.items.map((item) => {
+					const verdict = view.result?.verdicts.find((row) => row.itemId === item.id);
+					return <li key={item.id}>
+						<fieldset disabled={pending || !!view.result}>
+							<legend className="font-medium whitespace-pre-wrap">{item.question}</legend>
+							{item.kind === "multiple-choice" ? item.choices.map((choice, index) => (
+								<label key={index} className="mt-1 flex items-start gap-2">
+									<input className="mt-1" type="radio" name={`${view.id}-${item.id}`} checked={answers[item.id] === String(index)}
+										onChange={() => setAnswers((prev) => ({ ...prev, [item.id]: String(index) }))} />
+									<span>{choice}</span>
+								</label>
+							)) : (
+								<textarea className="mt-1 w-full rounded-md border p-2" aria-label="Show your work" rows={4}
+									value={answers[item.id] ?? ""} onChange={(event) => setAnswers({ ...answers, [item.id]: event.target.value })} />
+							)}
+						</fieldset>
+						{verdict && <p className="mt-1 whitespace-pre-wrap"><strong>{verdict.correct ? "Correct." : "Incorrect."}</strong> {verdict.solution}</p>}
+					</li>;
+				})}
+			</ol>}
+			{answering && <Button className="mt-4" size="sm" disabled={pending || !view.items.every((item) => answers[item.id]?.trim())} onClick={() => void request(true)}>
+				{pending ? "Grading…" : "Submit rehearsal"}
+			</Button>}
+			{error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
 		</section>
 	);
 }

@@ -11,7 +11,7 @@
  * Only confirmed future deadlines are scheduled; a past exam leaves Today.
  * Skips snooze a skill to a later logical date. Missed days need no repair:
  * the queue is recomputed from state for the current logical day, within
- * that day's budget. Verified skills leave Today in this slice.
+ * that day's budget. Verified skills return for short practice re-checks.
  */
 import type {
 	ActivityType,
@@ -23,10 +23,12 @@ import type {
 	TodayBlock,
 	TodayQueue,
 } from "./contracts.ts";
+import { studySkillItemType } from "./launch.ts";
 import { skillProgress } from "./verification.ts";
 import { daysBetween, logicalDate, zonedEpoch } from "./time.ts";
 
 const HOURS_48 = 48 * 3_600_000;
+const HOURS_72 = 72 * 3_600_000;
 const UNDATED_DAYS = 30;
 
 export function blockId(localDate: string, goalId: string, skillId: string, type: ActivityType): string {
@@ -64,20 +66,23 @@ interface Candidate extends TodayBlock {
 	skillOrder: number;
 }
 
-export function buildToday(record: StudyGoalsRecord, evidence: readonly StudyEvidence[], now: number, tz: string): TodayQueue {
+export function buildToday(record: StudyGoalsRecord, evidence: readonly StudyEvidence[], now: number, tz: string, omit?: Pick<TodayBlock, "goalId" | "skillId">): TodayQueue {
 	const settings = record.settings;
 	const localDate = logicalDate(now, tz, settings.dayStartHour);
 	const today = record.activities.filter((a) => a.localDate === localDate);
-	const done: TodayBlock[] = today.map((a) => {
+	const charged = today.filter((a) => a.status === "open" && a.charged !== false);
+	const done: TodayBlock[] = today.flatMap((a) => {
 		const goal = record.goals.find((g) => g.id === a.goalId);
-		return {
+		const deadlineAt = goal ? deadlineEpoch(goal) : null;
+		if (a.status !== "open" || (deadlineAt !== null && deadlineAt <= now)) return [];
+		return [{
 			id: a.id, goalId: a.goalId, skillId: a.skillId, type: a.type, minutes: a.minutes,
-			reason: "review", deadlineAt: goal ? deadlineEpoch(goal) : null, ...(a.chatId ? { chatId: a.chatId } : {}),
-		};
+			reason: a.recheck ? "recheck" : "review", recheck: a.recheck, deadlineAt, ...(a.chatId ? { chatId: a.chatId } : {}),
+		}];
 	});
-	const usedMinutes = today.reduce((sum, a) => sum + a.minutes, 0);
-	const launchedToday = new Set(today.map((a) => `${a.goalId}:${a.skillId}`));
-	const goalsDoneToday = new Set(today.map((a) => a.goalId));
+	const usedMinutes = charged.reduce((sum, a) => sum + a.minutes, 0);
+	const launchedToday = new Set(done.map((a) => `${a.goalId}:${a.skillId}`));
+	const goalsDoneToday = new Set(charged.map((a) => a.goalId));
 	const snoozed = new Set(record.snoozes.filter((s) => s.untilLocalDate > localDate).map((s) => `${s.goalId}:${s.skillId}`));
 
 	const candidates: Candidate[] = [];
@@ -89,15 +94,19 @@ export function buildToday(record: StudyGoalsRecord, evidence: readonly StudyEvi
 		const own = evidence.filter((e) => e.goalId === goal.id);
 		for (const skill of goal.skills) {
 			const key = `${goal.id}:${skill.id}`;
-			if (launchedToday.has(key) || snoozed.has(key)) continue;
+			if ((omit?.goalId === goal.id && omit.skillId === skill.id) || launchedToday.has(key) || snoozed.has(key)) continue;
 			const teachDates = teachDatesFor(record, goal.id, skill.id);
 			const progress = skillProgress(skill.id, own, teachDates);
-			if (progress.status === "verified") continue;
-			const type: ActivityType = progress.status === "gap" ? "teach" : "practice";
-			const reason: BlockReason = progress.status === "gap" ? "gap" : "review";
+			const rehearsalMiss = record.rehearsalMisses?.[goal.id]?.includes(skill.id);
+			const recheck = progress.status === "verified";
+			const goalDate = logicalDate(now, goal.deadline?.tz ?? goal.tz ?? tz, settings.dayStartHour);
+			if (recheck && !rehearsalMiss && (!progress.lastCleanLocalDate || daysBetween(progress.lastCleanLocalDate, goalDate) < 2)) continue;
+			const type: ActivityType = !rehearsalMiss && progress.status === "gap" && studySkillItemType(goal, skill) !== "multiple-choice" ? "teach" : "practice";
+			const reason: BlockReason = recheck ? "recheck" : progress.status === "gap" ? "gap" : "review";
+			const factor = rehearsalMiss ? 1.25 : recheck ? (deadlineAt !== null && deadlineAt - now <= HOURS_72 ? 0.5 : 0.25) : 1;
 			candidates.push({
 				id: blockId(localDate, goal.id, skill.id, type), goalId: goal.id, skillId: skill.id, type,
-				minutes: 0, reason, deadlineAt, priority: skill.weight / days, goalOrder, skillOrder: skill.order,
+				minutes: 0, reason, deadlineAt, priority: skill.weight / days * factor, ...(recheck ? { recheck } : {}), goalOrder, skillOrder: skill.order,
 			});
 		}
 	});
@@ -122,7 +131,8 @@ export function buildToday(record: StudyGoalsRecord, evidence: readonly StudyEvi
 	const upcoming: TodayBlock[] = [];
 	let remaining = settings.dailyMinutes - usedMinutes;
 	for (const c of ordered) {
-		const minutes = remaining >= settings.blockMinutes ? settings.blockMinutes : remaining >= settings.minBlockMinutes ? remaining : 0;
+		const length = c.recheck ? settings.minBlockMinutes : settings.blockMinutes;
+		const minutes = remaining >= length ? length : remaining >= settings.minBlockMinutes ? remaining : 0;
 		if (minutes === 0) break;
 		remaining -= minutes;
 		const { priority: _p, goalOrder: _g, skillOrder: _s, ...block } = c;

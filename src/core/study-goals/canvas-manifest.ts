@@ -35,6 +35,14 @@ export function isAnswerKeyPath(p: string): boolean {
 	return p.split(/[\\/]+/).some((segment) => segment.toLowerCase() === "_answer-keys");
 }
 
+export function isStudyAnswerKeyName(name: string): boolean {
+	return isAnswerKeyPath(name) || /(?:^|[^a-z])(?:answers?[-_ .]*keys?|solutions?|solved)(?:[^a-z]|$)/i.test(name);
+}
+
+export function isSuspiciousStudySourceName(name: string): boolean {
+	return isStudyAnswerKeyName(name) || /(?:^|[^a-z])(?:past|prior|previous|old|practice|sample)[-_ .]*(?:final|exams?|midterms?|tests?)(?:[^a-z]|$)/i.test(name);
+}
+
 /** answerKey may arrive as a boolean or a string ("true", any case). */
 export function isAnswerKeyFlag(v: unknown): boolean {
 	return v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");

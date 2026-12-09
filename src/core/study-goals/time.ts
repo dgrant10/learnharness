@@ -78,9 +78,10 @@ export function daysBetween(a: string, b: string): number {
 }
 
 /** Epoch ms of a wall-clock date/time in tz. Wall times skipped by a DST gap
- * resolve forward by the gap; repeated wall times resolve to the first. */
+ * resolve forward by the gap; repeated wall times resolve to the first.
+ * A date without a time expires at the next local midnight. */
 export function zonedEpoch(date: string, time: string | undefined, tz: string): number {
-	const m = DATE_RE.exec(date);
+	const m = DATE_RE.exec(time === undefined ? addDays(date, 1) : date);
 	if (!m) throw new RangeError(`Invalid local date: ${date}`);
 	const t = time ? TIME_RE.exec(time) : null;
 	if (time && !t) throw new RangeError(`Invalid local time: ${time}`);

@@ -17,13 +17,13 @@ const { stores } = await import("../src/server/stores.ts");
 const { createStudyGoalsService } = await import("../src/server/study-goals.ts");
 const { createStudyGoalsStore } = await import("../src/store/study-goals.ts");
 const { deleteChatSession, recoverPendingChatDeletions } = await import("../src/server/chats.ts");
-const { pendingDeleteJournal } = await import("../src/store/delete-journal.ts");
+const { pendingDeleteJournal, takeRecoveryNotices } = await import("../src/store/delete-journal.ts");
 const { STUDY_GOALS_DIR, PATHS } = await import("../config.ts");
 
 const TZ = "America/Denver";
 const nothing = async () => ({ refused: new Error("no model") as never });
 
-function service(overrides: { createChat?: (title: string, kind?: "practice") => { id: string; title: string } } = {}) {
+function service(overrides: { createChat?: (title: string, kind?: "practice") => { id: string; title: string }; takeNotices?: () => string[] } = {}) {
 	return createStudyGoalsService({
 		store: createStudyGoalsStore(STUDY_GOALS_DIR),
 		chats: {
@@ -33,6 +33,7 @@ function service(overrides: { createChat?: (title: string, kind?: "practice") =>
 			stampSettings: () => {},
 		},
 		proposerEngine: nothing,
+		...(overrides.takeNotices ? { takeNotices: overrides.takeNotices } : {}),
 		convertPdf: async () => ({ kind: "converted", text: "" }),
 		resolveLearnerPath: (p) => p,
 	});
@@ -122,12 +123,19 @@ describe("chat delete journal", () => {
 			stores.chatStore.deleteChat = realDelete;
 		}
 		assert.ok(stores.chatStore.getChat(launched.chatId), "the chat survived the crash");
+		const title = stores.chatStore.getChat(launched.chatId)!.title;
 		assert.deepEqual(pendingDeleteJournal().map((e) => e.chatId), [launched.chatId]);
 
 		assert.equal(recoverPendingChatDeletions(), 1); // the next start
 		assert.equal(stores.chatStore.getChat(launched.chatId), null);
 		assert.deepEqual(pendingDeleteJournal(), []);
 		assert.equal(recoverPendingChatDeletions(), 0, "idempotent");
+
+		// Not silent: Today shows one notice naming what was deleted, once.
+		const seen = service({ takeNotices: takeRecoveryNotices });
+		const first = seen.today(Date.now(), TZ).notices;
+		assert.deepEqual(first, [`Finished deleting "${title}", a delete that was interrupted.`]);
+		assert.deepEqual(seen.today(Date.now(), TZ).notices, [], "shown once");
 	});
 
 	it("a clean delete of a linked chat leaves no journal entry; unlinked chats never journal", async () => {
@@ -138,5 +146,28 @@ describe("chat delete journal", () => {
 		const plain = stores.chatStore.createChat("Plain");
 		assert.equal((await deleteChatSession(plain.id, "preserve-graph")).ok, true);
 		assert.deepEqual(pendingDeleteJournal(), []);
+	});
+});
+
+describe("relaunch after a failed launch", () => {
+	it("gets a fresh launchedAt, so the adoption window does not widen back", () => {
+		seedGoal("g6");
+		const noChat = service({ createChat: () => { throw new Error("simulated crash before any chat exists"); } });
+		const first = Date.now() - 60_000;
+		assert.throws(() => noChat.launch({ goalId: "g6", skillId: "s1", type: "practice" }, first, TZ), /simulated crash/);
+		const firstStamp = createStudyGoalsStore(STUDY_GOALS_DIR).read().activities.find((a) => a.goalId === "g6")!.launchedAt;
+		assert.equal(firstStamp, new Date(first).toISOString());
+
+		const second = Date.now() + 60_000; // later than any chat created in this test
+		assert.throws(() => noChat.launch({ goalId: "g6", skillId: "s1", type: "practice" }, second, TZ), /simulated crash/);
+		const activity = createStudyGoalsStore(STUDY_GOALS_DIR).read().activities.find((a) => a.goalId === "g6")!;
+		assert.equal(activity.launchedAt, new Date(second).toISOString(), "the relaunch stamped a new launchedAt");
+
+		// An empty chat with the same title made now predates the relaunch: it must not be adopted.
+		const title = createStudyGoalsStore(STUDY_GOALS_DIR).read().goals.find((g) => g.id === "g6")!;
+		const lookalike = stores.chatStore.createChat(`Practice: ${title.skills[0]!.name} (${title.title})`, "practice");
+		service();
+		assert.equal(createStudyGoalsStore(STUDY_GOALS_DIR).read().activities.find((a) => a.goalId === "g6")!.chatId, undefined);
+		assert.ok(stores.chatStore.getChat(lookalike.id));
 	});
 });

@@ -65,6 +65,7 @@ import {
 } from "../core/study-goals/index.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { proposeExamScope, type ProposerSource } from "../agent/subagents/goal-proposer.ts";
+import { takeRecoveryNotices } from "../store/delete-journal.ts";
 import { studyGoalsStore, type StudyGoalsStore } from "../store/study-goals.ts";
 import { completeRehearsalAnswers, generateRehearsal, gradeRehearsal, rehearsalView, type StoredRehearsal } from "./study-rehearsal.ts";
 import { serverNow } from "./clock.ts";
@@ -105,6 +106,8 @@ export interface StudyGoalsDeps {
 	};
 	/** The goalProposer engine (cheap slot), or a refusal. Read fresh per run. */
 	proposerEngine(): Promise<PiEngine | { refused: StudyGoalsError }>;
+	/** One-time notices for the learner (e.g. an interrupted delete finished at startup). Each call clears them. */
+	takeNotices?(): string[];
 	convertPdf(bytes: Uint8Array): Promise<PdfResult>;
 	/** Resolve a learner path through the file-access policy, or throw. */
 	resolveLearnerPath(p: string): string;
@@ -130,6 +133,8 @@ export interface TodayView {
 	progress: GoalProgress[];
 	settings: StudySettings;
 	sources: StudySource[];
+	/** One-time notices; shown once, then gone. */
+	notices: string[];
 	rehearsals: Record<string, { available: boolean; inProgress: boolean; score?: number }>;
 }
 
@@ -658,6 +663,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				progress: record.goals.map((g) => goalProgress(record, evidence, g, now)),
 				settings: record.settings,
 				sources: record.sources,
+				notices: deps.takeNotices?.() ?? [],
 			};
 		},
 
@@ -717,7 +723,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const queued = scheduled?.id === id ? scheduled : undefined;
 			const minutes = existing?.minutes ?? queued?.minutes ?? (recheck ? record.settings.minBlockMinutes : record.settings.blockMinutes);
 			const activity: StudyActivity = existing
-				? { ...existing, status: "launching" }
+				? { ...existing, status: "launching", launchedAt: new Date(now).toISOString() }
 				: { id, goalId: goal.id, skillId: skill.id, type, status: "launching", charged: false, ...(recheck ? { recheck } : {}), minutes, localDate, tz, launchedAt: new Date(now).toISOString() };
 			delete activity.chatId;
 			store.update((r) => {
@@ -804,6 +810,7 @@ export function studyGoalsService(): StudyGoalsService {
 			return { kind: "converted", text: pdfMarkdown.joinPages(pdf.pages) };
 		},
 		resolveLearnerPath: (p) => resolveSourcePath(p),
+		takeNotices: () => takeRecoveryNotices(),
 	});
 	return production;
 }

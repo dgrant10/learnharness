@@ -6,7 +6,7 @@ import {
 	isChatExtractionRunning,
 } from "../agent/subagents/extraction.ts";
 import { studyGoalsCaptureBeforeDelete, studyGoalsIsLinked } from "./study-goals.ts";
-import { beginDeleteJournal, completeDeleteJournal, pendingDeleteJournal } from "../store/delete-journal.ts";
+import { addRecoveryNotice, beginDeleteJournal, completeDeleteJournal, pendingDeleteJournal } from "../store/delete-journal.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -188,7 +188,7 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
  *  the entry, and recoverPendingChatDeletions finishes the delete on the next start. */
 function journaled<T>(chatId: string, mode: ChatDeleteMode | null, run: () => T): T {
 	if (!studyGoalsIsLinked(chatId)) return run();
-	beginDeleteJournal(chatId, mode);
+	beginDeleteJournal(chatId, mode, stores.chatStore.getChat(chatId)?.title);
 	const result = run();
 	if (!stores.chatStore.getChat(chatId)) completeDeleteJournal(chatId);
 	return result;
@@ -210,6 +210,7 @@ export function recoverPendingChatDeletions(): number {
 	let finished = 0;
 	for (const entry of pendingDeleteJournal()) {
 		try {
+			const title = entry.title ?? stores.chatStore.getChat(entry.chatId)?.title ?? "a session";
 			if (stores.chatStore.getChat(entry.chatId)) {
 				const failure = studyGoalsCaptureBeforeDelete(entry.chatId);
 				if (failure) { console.error(`[delete-journal] ${entry.chatId}: ${failure}`); continue; }
@@ -217,6 +218,8 @@ export function recoverPendingChatDeletions(): number {
 			if (entry.mode) deleteChatTraces(stores.graphStore, entry.chatId, entry.mode);
 			finishChatRecordDeletion(entry.chatId);
 			if (stores.chatStore.getChat(entry.chatId)) throw new Error("the chat record is still present");
+			// Not silent: the learner asked for this delete, saw it fail, and it finished later.
+			addRecoveryNotice(`Finished deleting "${title}", a delete that was interrupted.`);
 			completeDeleteJournal(entry.chatId);
 			finished++;
 		} catch (err) {

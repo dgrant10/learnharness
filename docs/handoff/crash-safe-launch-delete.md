@@ -30,6 +30,15 @@ service returns the same chat id with one chat file; adoption on Today read;
 no adoption of a differently titled chat; kill mid-delete leaves the journal and
 the next start finishes it; clean deletes leave no journal.
 
+## Second-review fixes
+
+- A delete finished at startup is no longer silent. The journal records the chat title;
+  recovery queues a one-time notice (`recovery-notices.json`, beside the journal) and the
+  next Today read returns it in `notices` and clears it. The Today screen shows it.
+- A relaunch of a launching activity stamps a fresh `launchedAt`, so the adoption window
+  starts at the relaunch and does not reach back to the first attempt. Test: a lookalike
+  empty chat made before the relaunch is not adopted (the test fails without the fix).
+
 ## Notes
 
 - No `chat-handler.ts` change.

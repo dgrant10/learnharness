@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { MessageResponse, ToolContentResponse } from "../components/ai-elements/message.tsx";
 import { Reasoning, ReasoningContent } from "../components/ai-elements/reasoning.tsx";
+import { readContentSpans } from "../src/core/content-reader.ts";
 import { transformMathDelimiters } from "../src/core/math-delims.ts";
 
 const surfaces = {
@@ -18,6 +19,33 @@ const surfaces = {
 const documentFor = (element: React.ReactElement) =>
 	parseHTML(`<html><body>${renderToStaticMarkup(element)}</body></html>`).document;
 const annotations = (root: ParentNode) => [...root.querySelectorAll('.katex[data-tex]')].map(node => node.getAttribute('data-tex'));
+
+for (const streaming of [true, false]) describe(streaming ? "streaming currency" : "reloaded currency", () => {
+	for (const source of ["$500", "$1,200 and $800", "$10,000 at 6%"]) {
+		it(`keeps ${source} as text`, () => {
+			const input = streaming ? source : JSON.parse(JSON.stringify(source));
+			const document = documentFor(<MessageResponse streaming={streaming}>{input}</MessageResponse>);
+			assert.equal(document.body.textContent?.trim(), source);
+			assert.deepEqual(annotations(document), []);
+			assert.deepEqual(readContentSpans(source), [{ kind: "prose", raw: source }]);
+		});
+	}
+	it("does not let a trailing currency dollar capture the following formula", () => {
+		const source = String.raw`For a $2\times2$ matrix, use $x^2$.`;
+		const document = documentFor(<MessageResponse streaming={streaming}>{source}</MessageResponse>);
+		assert.deepEqual(annotations(document), ["x^2"]);
+		assert.deepEqual(readContentSpans(source).flatMap(span => span.kind === "math" ? [span.body] : []), ["x^2"]);
+	});
+	it("keeps currency literal beside inline, double-dollar and legacy math", () => {
+		const source = String.raw`$1,200 and $800, then $x^2$, $$E=mc^2$$, and \(y^2\).`;
+		const input = streaming ? source : JSON.parse(JSON.stringify(source));
+		const document = documentFor(<MessageResponse streaming={streaming}>{input}</MessageResponse>);
+		assert.ok(document.body.textContent?.includes("$1,200 and $800"));
+		assert.deepEqual(annotations(document), ["x^2", "E=mc^2", "y^2"]);
+		assert.deepEqual(readContentSpans(source).flatMap(span => span.kind === "math" ? [span.body] : []),
+			["x^2", "E=mc^2", "y^2"]);
+	});
+});
 
 // PR266 identified the less-than + letter trigger. Test the actual streaming
 // render seam, not a TeX-space workaround: valid TeX must remain byte-identical.

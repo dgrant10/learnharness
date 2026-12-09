@@ -398,3 +398,50 @@ test("a prompt response is untouched by the timeout", async () => {
   const result = await client(ok, 5000).safeRequestJson("courses");
   assert.equal(result.ok, true);
 });
+
+/** A response whose headers arrive but whose body never does. */
+function stalledBody(signalOf: () => AbortSignal | undefined): Response {
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      signalOf()?.addEventListener("abort", () => controller.error(Object.assign(new Error("This operation was aborted"), { name: "AbortError" })), { once: true });
+    },
+  });
+  return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
+}
+
+test("a Canvas body that stalls after the headers maps to the timeout error, not a raw abort", async () => {
+  let signal: AbortSignal | undefined;
+  const stalling: typeof fetch = async (_url, init) => {
+    signal = init?.signal ?? undefined;
+    return stalledBody(() => signal);
+  };
+  const result = await client(stalling).safeRequestJson("courses");
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /timed out after \d+s on courses/);
+  assert.doesNotMatch(result.error ?? "", /aborted/i);
+  assert.equal(result.status, 504);
+});
+
+test("a download that stops sending bytes times out; one that keeps moving does not", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-canvas-idle-"));
+  try {
+    const stalls: typeof fetch = async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])); },
+    }), { status: 200 });
+    await assert.rejects(client(stalls).downloadFile("https://canvas.example.edu/files/2/download", path.join(dir, "stalled.bin")), /timed out after \d+s on file download/);
+    const steady: typeof fetch = async () => new Response(new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (let i = 0; i < 5; i += 1) {
+          controller.enqueue(new Uint8Array([i]));
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        }
+        controller.close();
+      },
+    }), { status: 200 });
+    const done = await client(steady, 40).downloadFile("https://canvas.example.edu/files/3/download", path.join(dir, "ok.bin"));
+    assert.equal(done.status, "downloaded");
+    assert.equal(done.size, 5);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

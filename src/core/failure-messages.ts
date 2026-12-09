@@ -6,21 +6,28 @@
  * shown is one of these fixed strings.
  */
 
-export type FailureKind = "timeout" | "rate-limit" | "network" | "auth";
+export type FailureKind = "timeout" | "rate-limit" | "network" | "auth" | "forbidden" | "save";
 
 export const FAILURE_MESSAGES: Record<FailureKind, string> = {
 	timeout: "The request timed out. Try again.",
 	"rate-limit": "The model is rate-limited right now. Wait a minute and try again.",
 	network: "Couldn't reach the model. Check your connection and try again.",
 	auth: "The API key was rejected. Check it in Settings.",
+	forbidden: "The provider refused the request. Check your key and its permissions in Settings.",
+	save: "Couldn't save your work. Try again.",
 };
 
 /** HTTP status each kind maps to when it surfaces as an API response. */
-export const FAILURE_STATUS: Record<FailureKind, number> = { timeout: 504, "rate-limit": 429, network: 502, auth: 401 };
+export const FAILURE_STATUS: Record<FailureKind, number> = { timeout: 504, "rate-limit": 429, network: 502, auth: 401, forbidden: 403, save: 500 };
 
 const TIMEOUT = /\b(timed?[ -]?out|timeout|TimeoutError|ETIMEDOUT|ESOCKETTIMEDOUT|deadline exceeded|UND_ERR_(HEADERS|BODY|CONNECT)_TIMEOUT)\b/i;
 const RATE_LIMIT = /\b(429|rate[ -]?limit(ed)?|too many requests|quota exceeded|resource[_ ]exhausted|overloaded)\b/i;
-const AUTH = /\b(401|403|unauthori[sz]ed|forbidden|invalid[ _-]?(x-)?api[ _-]?key|incorrect api key|authentication|invalid[_ ]credentials|permission[_ ]denied)\b/i;
+const AUTH = /\b(401|unauthori[sz]ed|invalid[ _-]?(x-)?api[ _-]?key|incorrect api key|authentication|invalid[_ ]credentials)\b/i;
+const FORBIDDEN = /\b(403|forbidden|permission[_ ]denied)\b/i;
+/** A failure writing the learner's own data to disk, whatever the underlying code says. Checked first so a
+ *  slow or timed-out local write never reads as a provider timeout. */
+const SAVE_CODE = /\b(ENOSPC|EDQUOT|EROFS|EACCES|EPERM|EBUSY|EIO|EMFILE|ENFILE)\b/;
+const SAVE_TEXT = /\b(no space left|disk full|could not save|couldn't save|failed to (save|write|persist)|(save|write|persist)\w* failed|damaged store)\b/i;
 const NETWORK = /\b(ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|EPIPE|fetch failed|network|socket hang up|other side closed|premature close|terminated|stream (ended|closed|dropped)|connection (closed|reset|lost|error)|UND_ERR_(SOCKET|CLOSED))\b/i;
 
 function fieldsOf(error: unknown): { text: string; status?: number } {
@@ -38,12 +45,15 @@ function fieldsOf(error: unknown): { text: string; status?: number } {
 /** The failure kind an error belongs to, or null when it is none of the four. */
 export function classifyFailure(error: unknown): FailureKind | null {
 	const { text, status } = fieldsOf(error);
+	if (SAVE_CODE.test(text) || SAVE_TEXT.test(text)) return "save";
 	if (status === 429) return "rate-limit";
-	if (status === 401 || status === 403) return "auth";
+	if (status === 401) return "auth";
+	if (status === 403) return "forbidden";
 	if (status === 408 || status === 504) return "timeout";
 	if (TIMEOUT.test(text)) return "timeout";
 	if (RATE_LIMIT.test(text)) return "rate-limit";
 	if (AUTH.test(text)) return "auth";
+	if (FORBIDDEN.test(text)) return "forbidden";
 	if (NETWORK.test(text)) return "network";
 	return null;
 }

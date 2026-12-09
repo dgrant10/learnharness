@@ -53,3 +53,14 @@ with this file: a false positive turns a real fault into the wrong short message
 - `smoke-study-goals.mjs` passes locally on this branch.
 - Independent of PRs 1 and 2. If PR 2 lands first, `StudyGoalsDeps.chats` gains
   `listChats`; the failures test builds its own deps and will need that line.
+
+## Second-review fixes
+
+- 403 is its own kind: "The provider refused the request. Check your key and its
+  permissions in Settings." A 401 stays "The API key was rejected. Check it in Settings."
+- A local save failure is classified first (fs codes such as ENOSPC, EACCES, EBUSY, or
+  "could not save" / "failed to write" text) and reads "Couldn't save your work. Try
+  again." So a slow or timed-out local write is never shown as a provider timeout.
+- Canvas: a body that stalls after the headers maps to the timeout error instead of a
+  raw abort. Downloads get an idle watchdog (no bytes for the timeout), so a large
+  download that keeps moving is unaffected.

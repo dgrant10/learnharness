@@ -97,6 +97,22 @@ describe("failure classification", () => {
 		assert.equal(failureMessage(new Error("boom")), null);
 		assert.equal(failureMessage("rate limit hit"), FAILURE_MESSAGES["rate-limit"]);
 	});
+	it("a 403 is a refusal with its own message, a 401 stays a rejected key", () => {
+		assert.equal(classifyFailure({ status: 403 }), "forbidden");
+		assert.equal(classifyFailure(new Error("403 Forbidden")), "forbidden");
+		assert.equal(failureMessage({ status: 403 }), "The provider refused the request. Check your key and its permissions in Settings.");
+		assert.equal(classifyFailure({ status: 401 }), "auth");
+		assert.equal(failureMessage(new Error("401 invalid x-api-key")), FAILURE_MESSAGES.auth);
+	});
+	it("a local save failure is never a timeout, even when its text says timed out", () => {
+		const saveMessage = "Couldn't save your work. Try again.";
+		assert.equal(FAILURE_MESSAGES.save, saveMessage);
+		assert.equal(failureMessage(Object.assign(new Error("write failed"), { code: "ENOSPC" })), saveMessage);
+		assert.equal(failureMessage(Object.assign(new Error("EACCES: permission denied, open '/data/chats/c.json'"), { code: "EACCES" })), saveMessage);
+		assert.equal(failureMessage(new Error("Could not save the session: timed out waiting for the file lock")), saveMessage);
+		assert.equal(failureMessage(Object.assign(new Error("write timed out"), { code: "EBUSY" })), saveMessage);
+		assert.equal(failureMessage(new Error("Request timed out")), FAILURE_MESSAGES.timeout, "a provider timeout is still a timeout");
+	});
 });
 
 describe("the proposer under provider faults", () => {

@@ -28,7 +28,7 @@ import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
-import { readStoredJson, StoredDataCorruptError } from "./stored-data.ts";
+import { prepareStoredWrite, readStoredJson, StoredDataCorruptError } from "./stored-data.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
@@ -129,7 +129,7 @@ export function assertSettingsWritable(): void {
 }
 
 export function writeSettings(raw: unknown): UserSettings {
-	assertSettingsWritable();
+	prepareStoredWrite(SETTINGS_FILE); // refuses when damaged with no backup; otherwise backs up the last good text
 	const settings = sanitizeUserSettings(raw);
 	if (!settings) throw new Error("settings record must be a JSON object");
 	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {

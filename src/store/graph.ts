@@ -35,7 +35,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
-import { parseJsonLines, prepareStoredWrite, readStoredFile, readStoredJson } from "./stored-data.ts";
+import { parseJsonLines, prepareStoredWrite, readDerivedJson, readStoredFile, readStoredJson, replaceStoredCopies } from "./stored-data.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import type {
@@ -164,8 +164,10 @@ export const graphStore: GraphStore = {
 		for (const id of ids) if (Object.hasOwn(all, id)) { delete all[id]; removed++; }
 		if (removed === 0) return 0;
 		prepareStoredWrite(SOURCES_FILE);
-		writeFileAtomicSync(SOURCES_FILE, JSON.stringify(all, null, "\t"));
+		const text = JSON.stringify(all, null, "\t");
+		writeFileAtomicSync(SOURCES_FILE, text);
 		removeLeftoverTemps(SOURCES_FILE); // crash leftovers would still hold the deleted sources
+		replaceStoredCopies(SOURCES_FILE, text); // old backups and corrupt copies would too
 		return removed;
 	},
 	/** Idempotent per startedAt — same discipline as chats.appendExtractionUsage. */
@@ -214,6 +216,7 @@ export const graphStore: GraphStore = {
 			prepareStoredWrite(file, parseJsonLines);
 			writeFileAtomicSync(file, body);
 			removeLeftoverTemps(file); // crash leftovers would still hold the purged records
+			replaceStoredCopies(file, body); // so would the backups and corrupt copies
 		}
 	},
 };
@@ -224,7 +227,7 @@ export const graphStore: GraphStore = {
  *  handling (a browser commit must be able to detect "the graph changed
  *  underneath me"); reads just return the map. */
 function readPositionMap(): Record<string, Position> {
-	const parsed = readStoredJson(POSITIONS_FILE);
+	const parsed = readDerivedJson(POSITIONS_FILE); // pure layout cache: damage with no backup = no layout
 	if (!isRecord(parsed) || !isRecord(parsed.positions)) return {};
 	const out: Record<string, Position> = {};
 	for (const [id, value] of Object.entries(parsed.positions)) {
@@ -235,7 +238,7 @@ function readPositionMap(): Record<string, Position> {
 
 function writePositionMap(positions: Record<string, Position>): void {
 	fs.mkdirSync(path.dirname(POSITIONS_FILE), { recursive: true });
-	prepareStoredWrite(POSITIONS_FILE);
+	prepareStoredWrite(POSITIONS_FILE, JSON.parse, { derived: true });
 	writeFileAtomicSync(POSITIONS_FILE, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
 }
 

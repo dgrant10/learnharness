@@ -25,7 +25,7 @@ import {
 } from "../core/study-goals/contracts.ts";
 import type { StoredRehearsal } from "../server/study-rehearsal.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
-import { backupStoredFile, readStoredFile } from "./stored-data.ts";
+import { prepareStoredWrite, readStoredFile } from "./stored-data.ts";
 
 export class StudyGoalsVersionError extends Error {
 	constructor(file: string, version: unknown) {
@@ -69,16 +69,7 @@ function emptyRecord(): StudyGoalsRecord {
 }
 
 function readJson(file: string): unknown {
-	const stored = readStoredFile(file, JSON.parse);
-	if (!stored) return undefined;
-	const name = path.basename(file);
-	if (name === "goals.json" || name === "evidence.json") {
-		const version = stored.value?.version ?? 1;
-		if (version <= STUDY_GOALS_SCHEMA_VERSION) {
-			backupStoredFile(file, stored.text, version < STUDY_GOALS_SCHEMA_VERSION ? version : undefined);
-		}
-	}
-	return stored.value;
+	return readStoredFile(file, JSON.parse)?.value; // reads never write: backups happen before a write
 }
 
 function checkVersion(file: string, raw: { version?: unknown }): void {
@@ -93,6 +84,16 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 	const sourcesDir = path.join(/* turbopackIgnore: true */ dir, "sources");
 	const write = (file: string, value: unknown) => {
 		fs.mkdirSync(path.dirname(file), { recursive: true });
+		const name = path.basename(file);
+		const versioned = name === "goals.json" || name === "evidence.json";
+		prepareStoredWrite(file, JSON.parse, {
+			versionOf: versioned
+				? (previous) => {
+					const version = (previous as { version?: number } | null)?.version ?? 1;
+					return version < STUDY_GOALS_SCHEMA_VERSION ? version : undefined;
+				}
+				: undefined,
+		});
 		writeFileAtomicSync(file, `${JSON.stringify(value, null, "\t")}\n`);
 	};
 	const read = (): StudyGoalsRecord => {

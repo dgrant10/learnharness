@@ -17,7 +17,7 @@ import type { JobStore } from "../core/ports.ts";
 import type { CreateJobInit, JobPatch } from "../core/ports.ts";
 import type { JobRecord } from "../core/contracts.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
-import { readStoredJson, StoredDataCorruptError } from "./stored-data.ts";
+import { prepareStoredWrite, purgeStoredCopies, readStoredJson, StoredDataCorruptError } from "./stored-data.ts";
 
 /** Background jobs (data/jobs). Not in config.ts PATHS (orchestrator-owned). */
 const JOBS_DIR = path.join(/* turbopackIgnore: true */ PATHS.data, "jobs");
@@ -33,6 +33,7 @@ function jobFile(id: string): string {
  * cannot grant plugin-kind jobs permission to fall back in place. */
 function writeJob(record: JobRecord): void {
 	const strict = record.kind === "plugin" || record.plugin !== undefined;
+	prepareStoredWrite(jobFile(record.id));
 	writeFileAtomicSync(jobFile(record.id), JSON.stringify(record, null, "\t"), {
 		allowInPlaceFallback: !strict,
 		...(strict ? { mode: 0o600 } : {}),
@@ -118,6 +119,7 @@ function deleteJobsForChat(chatId: string): number {
 		try {
 			fs.unlinkSync(jobFile(job.id));
 			removeLeftoverTemps(jobFile(job.id));
+			purgeStoredCopies(jobFile(job.id));
 			removed++;
 		} catch {
 			/* already gone — the count is best-effort truth */

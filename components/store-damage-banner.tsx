@@ -15,7 +15,7 @@ export function StoreDamageBanner() {
 	if (!files.length) return null;
 	return (
 		<div role="alert" className="fixed inset-x-4 bottom-4 z-50 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-lg border border-destructive/40 bg-background px-4 py-3 text-sm shadow-lg">
-			<p>LearnHarness preserved damaged data and restored available backups.</p>
+			<p>LearnHarness set aside damaged data and restored a backup where one existed. The damaged copies are kept beside these files:</p>
 			<ul className="list-disc pl-5">
 				{files.map(file => <li key={file} className="break-all">{file}</li>)}
 			</ul>

@@ -84,7 +84,7 @@ test("backs up five daily copies and retains the pre-upgrade copy", t => {
 	for (let day = 1; day <= 7; day++) fs.writeFileSync(path.join(backups, `2000-01-0${day}`), "{}");
 	backupStoredFile(file, "{}", 1);
 	const names = fs.readdirSync(backups).sort();
-	assert.equal(names.length, 6);
+	assert.equal(names.length, 7, "four old days, today, latest and the pre-upgrade copy");
 	assert.deepEqual(names.filter(name => name.startsWith("2000")), ["2000-01-04", "2000-01-05", "2000-01-06", "2000-01-07"]);
 	assert.equal(names.filter(name => name.endsWith("-v1")).length, 1);
 });

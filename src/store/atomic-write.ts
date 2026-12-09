@@ -75,6 +75,11 @@ export function syncParentDirectory(file: string): void {
 	if (process.platform === "win32") return;
 	const fd = fs.openSync(path.dirname(file), "r");
 	try { fs.fsyncSync(fd); }
+	catch (error) {
+		// Some filesystems cannot sync a directory; the rename already landed.
+		const code = (error as NodeJS.ErrnoException).code;
+		if (code !== "EINVAL" && code !== "ENOTSUP" && code !== "EBADF") throw error;
+	}
 	finally { fs.closeSync(fd); }
 }
 

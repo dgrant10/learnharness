@@ -6,7 +6,11 @@ import { syncParentDirectory, writeFileAtomicSync } from "./atomic-write.ts";
 
 const QUARANTINE = ".corrupt-";
 const RECOVERY_NAME = /\.corrupt-\d{17}-[\da-f-]{36}$/;
+const QUARANTINE_ARTIFACT = /\.corrupt-\d{17}-[\da-f-]{36}(\.restored)?$/;
 const DAILY = /^\d{4}-\d{2}-\d{2}$/;
+/** The last good version seen before a write. Overwritten by each write; the
+ *  dated copies below it are first-of-day and are never replaced. */
+const LATEST = "latest";
 
 export class StoredDataCorruptError extends Error {
 	constructor(file: string) {
@@ -44,10 +48,12 @@ export function parseJsonLines(text: string): unknown[] {
 
 function restore<T>(file: string, quarantine: string, parse: (text: string) => T): { value: T; text: string } {
 	const dir = backupDir(file);
-	const backups = namesIn(dir)
+	const names = namesIn(dir);
+	const dated = names
 		.filter(name => DAILY.test(name) || name.startsWith("before-"))
 		.map(name => ({ name, date: name.replace(/^before-/, "").slice(0, 10), modified: fs.statSync(path.join(dir, name)).mtimeMs }))
 		.sort((a, b) => b.date.localeCompare(a.date) || b.modified - a.modified);
+	const backups = [...(names.includes(LATEST) ? [{ name: LATEST }] : []), ...dated];
 	for (const { name } of backups) {
 		const text = readText(path.join(dir, name));
 		if (text === undefined) continue;
@@ -91,9 +97,24 @@ export function readStoredJson(file: string): unknown {
 	return readStoredFile(file, JSON.parse)?.value;
 }
 
-/** Protect the last complete version before a mutation. A separate snapshot
- * for each format upgrade survives daily pruning. */
-export function backupStoredFile(file: string, text: string, beforeVersion?: number): void {
+function defaultParse(file: string): (text: string) => unknown {
+	return file.endsWith(".jsonl") ? parseJsonLines : JSON.parse;
+}
+
+/** Protect the last complete version before a mutation. Never call it with
+ *  text that was read back after a write: back up what was good BEFORE.
+ *  - `latest` always holds the newest parseable pre-write text.
+ *  - `<date>` keeps the first parseable text of the day and is never replaced
+ *    by a later version, so one bad write cannot erase the day's good copy.
+ *  - A separate snapshot for each format upgrade survives daily pruning.
+ *  Text that fails to parse is never stored (a good backup is never replaced). */
+export function backupStoredFile(file: string, text: string, beforeVersion?: number, parse: (text: string) => unknown = defaultParse(file)): void {
+	try { parse(text); }
+	catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+		console.warn(`[store] not backing up ${file}: its current text does not parse`);
+		return;
+	}
 	const date = new Date().toISOString().slice(0, 10);
 	const dir = backupDir(file);
 	fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -102,13 +123,63 @@ export function backupStoredFile(file: string, text: string, beforeVersion?: num
 		if (!fs.existsSync(upgrade)) writeFileAtomicSync(upgrade, text, { mode: 0o600 });
 	}
 	const daily = path.join(dir, date);
-	if (readText(daily) !== text) writeFileAtomicSync(daily, text, { mode: 0o600 });
+	if (!parses(readText(daily), parse)) writeFileAtomicSync(daily, text, { mode: 0o600 });
+	const latest = path.join(dir, LATEST);
+	if (readText(latest) !== text) writeFileAtomicSync(latest, text, { mode: 0o600 });
 	for (const old of namesIn(dir).filter(name => DAILY.test(name)).sort().reverse().slice(5)) {
 		fs.rmSync(path.join(dir, old), { force: true });
 	}
 }
 
-export function prepareStoredWrite(file: string, parse: (text: string) => unknown = JSON.parse): void {
-	const previous = readStoredFile(file, parse);
-	if (previous) backupStoredFile(file, previous.text);
+function parses(text: string | undefined, parse: (text: string) => unknown): boolean {
+	if (text === undefined) return false;
+	try { parse(text); return true; }
+	catch (error) {
+		if (error instanceof SyntaxError) return false;
+		throw error;
+	}
+}
+
+/** Make a delete real: remove every backup and quarantined copy of `file`.
+ *  Call it after the delete lands (and after any rewrite that removes content
+ *  from an aggregate file), or the deleted bytes outlive the delete. */
+export function purgeStoredCopies(file: string): void {
+	fs.rmSync(backupDir(file), { recursive: true, force: true });
+	try { fs.rmdirSync(path.dirname(backupDir(file))); } catch { /* other stores still have backups here */ }
+	const dir = path.dirname(file);
+	const prefix = path.basename(file) + QUARANTINE;
+	for (const name of namesIn(dir)) {
+		if (name.startsWith(prefix) && QUARANTINE_ARTIFACT.test(name)) fs.rmSync(path.join(dir, name), { force: true });
+	}
+}
+
+/** After a rewrite that removed content from an aggregate file: drop every old
+ *  copy, then seed one backup from the new, already-clean text. */
+export function replaceStoredCopies(file: string, cleanText: string): void {
+	purgeStoredCopies(file);
+	backupStoredFile(file, cleanText);
+}
+
+/** Pure caches (positions, a defaulted preference) read as undefined instead
+ *  of throwing when damaged with no backup. The damaged file is still
+ *  preserved and the banner still names it. */
+export function readDerivedJson(file: string): unknown {
+	try { return readStoredJson(file); }
+	catch (error) {
+		if (error instanceof StoredDataCorruptError) return undefined;
+		throw error;
+	}
+}
+
+/** Back up the last good text before a write. `versionOf` names a format
+ *  version when the stored value is older than the build, for a `before-` copy.
+ *  `derived` files may be rewritten from scratch when damaged with no backup. */
+export function prepareStoredWrite(file: string, parse: (text: string) => unknown = defaultParse(file), options: { versionOf?: (value: unknown) => number | undefined; derived?: boolean } = {}): void {
+	let previous: { value: unknown; text: string } | undefined;
+	try { previous = readStoredFile(file, parse); }
+	catch (error) {
+		if (options.derived && error instanceof StoredDataCorruptError) return;
+		throw error;
+	}
+	if (previous) backupStoredFile(file, previous.text, options.versionOf?.(previous.value), parse);
 }

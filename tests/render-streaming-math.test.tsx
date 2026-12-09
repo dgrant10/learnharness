@@ -30,6 +30,12 @@ for (const streaming of [true, false]) describe(streaming ? "streaming currency"
 			assert.deepEqual(readContentSpans(source), [{ kind: "prose", raw: source }]);
 		});
 	}
+	it("does not let a trailing currency dollar capture the following formula", () => {
+		const source = String.raw`For a $2\times2$ matrix, use $x^2$.`;
+		const document = documentFor(<MessageResponse streaming={streaming}>{source}</MessageResponse>);
+		assert.deepEqual(annotations(document), ["x^2"]);
+		assert.deepEqual(readContentSpans(source).flatMap(span => span.kind === "math" ? [span.body] : []), ["x^2"]);
+	});
 	it("keeps currency literal beside inline, double-dollar and legacy math", () => {
 		const source = String.raw`$1,200 and $800, then $x^2$, $$E=mc^2$$, and \(y^2\).`;
 		const input = streaming ? source : JSON.parse(JSON.stringify(source));

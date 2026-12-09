@@ -4,7 +4,7 @@
 import katex from "katex";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mathFromMarkdown } from "mdast-util-math";
-import { currencyAwareMath, isCurrencyDigit } from "./markdown-math.ts";
+import { canOpenSingleDollarMath, currencyAwareMath, isCurrencyDigit } from "./markdown-math.ts";
 
 export type ContentSpan =
 	| { kind: "prose"; raw: string }
@@ -120,7 +120,7 @@ export function readContentSpans(text: string): ContentSpan[] {
 			}
 		} else if (text[i] === "$" && !escaped(text, i)) {
 			const size = runLength(text, i, "$");
-			if (size === 1 && isCurrencyDigit(text.charCodeAt(i + 1))) { i++; continue; }
+			if (size === 1 && !canOpenSingleDollarMath(text.charCodeAt(i - 1), text.charCodeAt(i + 1))) { i++; continue; }
 			open = "$".repeat(size);
 			const eol = text.indexOf("\n", i + size);
 			const before = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);

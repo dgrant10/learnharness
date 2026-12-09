@@ -30,7 +30,7 @@ const pdf = (body: string) => new TextEncoder().encode(`%PDF-1.7\n${body}`);
 function service(dir: string, convertPdf?: (bytes: Uint8Array) => Promise<{ kind: "converted"; text: string }>) {
 	return createStudyGoalsService({
 		store: createStudyGoalsStore(dir),
-		chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), stampSettings: () => {} },
+		chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), listChats: () => stores.chatStore.listChats(), stampSettings: () => {} },
 		proposerEngine: async () => ({ refused: new StudyGoalsError("no model", 503) }),
 		// Like a real converter: reads the buffer, then detaches it.
 		convertPdf: convertPdf ?? (async (bytes) => {

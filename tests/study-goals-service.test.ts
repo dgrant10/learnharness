@@ -73,6 +73,7 @@ function service(engine: PiEngine | null, overrides: { createChat?: (title: stri
 		chats: {
 			getChat: (id) => stores.chatStore.getChat(id),
 			createChat: overrides.createChat ?? ((title, kind) => stores.chatStore.createChat(title, kind)),
+			listChats: () => stores.chatStore.listChats(),
 			stampSettings: () => {},
 		},
 		proposerEngine: async () => engine ?? { refused: new StudyGoalsError("no cheap model", 503, "models_not_configured") },
@@ -339,7 +340,7 @@ describe("review fixes: hooks, deletion, time zones", () => {
 		const counted = { ...store, read: () => { reads++; return store.read(); } };
 		const svc = createStudyGoalsService({
 			store: counted,
-			chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), stampSettings: () => {} },
+			chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), listChats: () => stores.chatStore.listChats(), stampSettings: () => {} },
 			proposerEngine: async () => ({ refused: new StudyGoalsError("none", 503) }),
 			convertPdf: async () => ({ kind: "unreadable" }),
 			resolveLearnerPath: (p) => p,

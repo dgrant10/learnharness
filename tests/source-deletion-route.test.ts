@@ -153,7 +153,12 @@ it("invalid and oversized bodies and corrupt organization refuse before destruct
 		assert.equal(stores.graphStore.readSources().length, 1);
 	}
 	fs.writeFileSync(SOURCE_ORGANIZATION_FILE, "{"); assert.equal((await remove(["a"])).status, 500);
-	assert.equal(fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"), "{"); assert.equal(stores.graphStore.readSources().length, 1);
+	assert.equal(fs.existsSync(SOURCE_ORGANIZATION_FILE), false);
+	const dir = path.dirname(SOURCE_ORGANIZATION_FILE);
+	const damaged = fs.readdirSync(dir).find(name => name.startsWith("source-organization.json.corrupt-"));
+	assert.ok(damaged);
+	assert.equal(fs.readFileSync(path.join(dir, damaged), "utf8"), "{");
+	assert.equal(stores.graphStore.readSources().length, 1);
 });
 it("a batch rewrites graph ledgers and source metadata once, including opted-in sessions, with shared support evaluated across the full selection", async () => {
 	const ids = Array.from({ length: 40 }, (_, i) => `book_${i}`); for (const id of [...ids, "keeper"]) book(id);

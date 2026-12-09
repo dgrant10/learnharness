@@ -12,6 +12,7 @@
  * plugin's companion Markdown; this module never converts them.
  */
 
+import type { StudySource } from "./contracts.ts";
 import { isValidTimeZone, zonedDateTime } from "./time.ts";
 
 export interface CanvasManifestEntry {
@@ -33,6 +34,18 @@ const READABLE = /\.(md|markdown|txt|pdf)$/i;
 
 export function isAnswerKeyPath(p: string): boolean {
 	return p.split(/[\\/]+/).some((segment) => segment.toLowerCase() === "_answer-keys");
+}
+
+export function isStudyAnswerKeyName(name: string): boolean {
+	return isAnswerKeyPath(name) || /(?:^|[^a-z])(?:answers?[-_ .]*keys?|solutions?|solved)(?:[^a-z]|$)/i.test(name);
+}
+
+export function isEligibleStudySource<T extends Pick<StudySource, "name" | "excluded">>(source: T | undefined): source is T {
+	return !!source && !source.excluded && !isStudyAnswerKeyName(source.name);
+}
+
+export function isSuspiciousStudySourceName(name: string): boolean {
+	return isStudyAnswerKeyName(name) || /(?:^|[^a-z])(?:past|prior|previous|old|practice|sample)[-_ .]*(?:final|exams?|midterms?|tests?)(?:[^a-z]|$)/i.test(name);
 }
 
 /** answerKey may arrive as a boolean or a string ("true", any case). */

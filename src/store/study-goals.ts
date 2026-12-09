@@ -14,7 +14,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { STUDY_GOALS_DIR } from "../../config.ts";
+import { STUDY_GOALS_DIR, STUDY_REHEARSALS_SUBDIR } from "../../config.ts";
 import {
 	DEFAULT_STUDY_SETTINGS,
 	STUDY_GOALS_SCHEMA_VERSION,
@@ -23,6 +23,7 @@ import {
 	type StudyEvidenceRecord,
 	type StudyGoalsRecord,
 } from "../core/study-goals/contracts.ts";
+import type { StoredRehearsal } from "../server/study-rehearsal.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { backupStoredFile, readStoredFile } from "./stored-data.ts";
 
@@ -34,6 +35,8 @@ export class StudyGoalsVersionError extends Error {
 }
 
 export interface StudyGoalsStore {
+	readRehearsal(goalId: string): StoredRehearsal | null;
+	writeRehearsal(rehearsal: StoredRehearsal): void;
 	read(): StudyGoalsRecord;
 	/** Read-modify-write under one synchronous call; returns the saved record. */
 	update(mutate: (record: StudyGoalsRecord) => void): StudyGoalsRecord;
@@ -50,9 +53,11 @@ export interface StudyGoalsStore {
 	linkedChatIds(): ReadonlySet<string>;
 }
 
-/** Per-directory linked-chat index shared by every store instance in the
- *  process (one writer process; writes invalidate it). */
-const linkedIndex = new Map<string, ReadonlySet<string>>();
+/** A Next page and a route handler can load separate copies of this module.
+ *  Share invalidation across both bundles in the single writer process. */
+const linkedIndexKey = Symbol.for("learnharness.study-goals.linked-chats");
+const shared = globalThis as typeof globalThis & { [linkedIndexKey]?: Map<string, ReadonlySet<string>> };
+const linkedIndex = shared[linkedIndexKey] ??= new Map<string, ReadonlySet<string>>();
 
 /** SHA-256 of empty input: what early builds stored for every PDF (bytes were hashed after conversion detached them). */
 const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
@@ -84,6 +89,7 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 	const goalsFile = path.join(/* turbopackIgnore: true */ dir, "goals.json");
 	const evidenceFile = path.join(/* turbopackIgnore: true */ dir, "evidence.json");
 	const proposalsDir = path.join(/* turbopackIgnore: true */ dir, "proposals");
+	const rehearsalsDir = path.join(/* turbopackIgnore: true */ dir, STUDY_REHEARSALS_SUBDIR);
 	const sourcesDir = path.join(/* turbopackIgnore: true */ dir, "sources");
 	const write = (file: string, value: unknown) => {
 		fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -135,6 +141,14 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 		return raw.evidence ?? [];
 	};
 	return {
+		readRehearsal(goalId) {
+			if (!SAFE_KEY.test(goalId)) return null;
+			return (readJson(path.join(/* turbopackIgnore: true */ rehearsalsDir, `${goalId}.json`)) as StoredRehearsal | undefined) ?? null;
+		},
+		writeRehearsal(rehearsal) {
+			if (!SAFE_KEY.test(rehearsal.goalId)) throw new Error("Invalid rehearsal goal id");
+			write(path.join(/* turbopackIgnore: true */ rehearsalsDir, `${rehearsal.goalId}.json`), rehearsal);
+		},
 		read,
 		update(mutate) {
 			const record = read();

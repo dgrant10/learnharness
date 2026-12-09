@@ -132,7 +132,7 @@ export function StudyGoalsScreen() {
 							)}
 							{view.goals.map((goal) => (
 								<ExamPath key={goal.id} goal={goal} progress={view.progress.find((p) => p.goalId === goal.id)} now={now} busy={busy}
-									tz={tz} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)} />
+									tz={tz} sourceName={(id) => view.sources.find((x) => x.id === id)?.name ?? "source"} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)} />
 							))}
 						</>
 					)}
@@ -205,8 +205,8 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 	);
 }
 
-function ExamPath({ goal, progress, now, busy, tz, onLaunch, onPause, onSave }: {
-	goal: StudyGoal; progress?: GoalProgress; now: number; busy: string | null; tz: string;
+function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause, onSave }: {
+	goal: StudyGoal; progress?: GoalProgress; now: number; busy: string | null; tz: string; sourceName: (id: string) => string;
 	onLaunch: (skillId: string, type?: "teach" | "practice") => void; onPause: () => void; onSave: (body: unknown) => Promise<void>;
 }) {
 	const [editing, setEditing] = useState(false);
@@ -218,7 +218,7 @@ function ExamPath({ goal, progress, now, busy, tz, onLaunch, onPause, onSave }: 
 				intro="Change the date, format or skills. Skills you keep stay linked to their progress."
 				initial={{ title: goal.title, course: goal.course ?? "", dated: goal.deadline !== null, date: goal.deadline?.date ?? "", time: goal.deadline?.time ?? "", formatDescription: goal.format.description, parts: goal.format.parts, skills: goal.skills.map((k) => ({ id: k.id, name: k.name, description: k.description, weight: k.weight, partLabels: k.partLabels, evidence: k.evidence })) }}
 				dateNote={goal.deadline ? undefined : <p className="mt-0.5 text-xs text-muted-foreground">This goal has no date yet. Untick "No date yet" and pick one to boost it as the exam gets close.</p>}
-				sourceName={() => "source"} tz={goal.deadline?.tz ?? goal.tz ?? tz} submitLabel="Save" backLabel="Cancel"
+				sourceName={sourceName} tz={goal.deadline?.tz ?? goal.tz ?? tz} submitLabel="Save" backLabel="Cancel"
 				onSubmit={async (body) => { await onSave(body); setEditing(false); }} onBack={() => setEditing(false)}
 			/>
 		);
@@ -233,6 +233,7 @@ function ExamPath({ goal, progress, now, busy, tz, onLaunch, onPause, onSave }: 
 						{goal.status === "paused" ? " · paused" : ""}
 					</p>
 				</div>
+				<Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => setEditing(true)} data-testid="study-edit-goal"><PencilIcon className="size-3.5" /> Edit</Button>
 				<Button variant="ghost" size="sm" disabled={busy !== null} onClick={onPause}>
 					{goal.status === "active" ? <><PauseIcon className="size-3.5" /> Pause</> : <><PlayIcon className="size-3.5" /> Resume</>}
 				</Button>
@@ -257,6 +258,9 @@ function ExamPath({ goal, progress, now, busy, tz, onLaunch, onPause, onSave }: 
 							</button>
 							<span className="min-w-0 flex-1 truncate text-sm">{skill.name}</span>
 							<span className="text-xs text-muted-foreground">{STATUS_LABEL[status]} · {Math.round(skill.weight)}%</span>
+							<Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => onLaunch(skill.id, "practice")} title={`Practice ${skill.name} now`} data-testid="study-practice-skill">
+								<DumbbellIcon className="size-3.5" /> Practice<span className="sr-only"> {skill.name}</span>
+							</Button>
 						</li>
 					);
 				})}
@@ -451,6 +455,15 @@ function GoalForm({ ariaLabel, testId, heading, intro, initial, dateEvidence, no
 					))}
 				</ul>
 				<Button variant="ghost" size="sm" className="mt-1" onClick={() => setSkills([...skills, { name: "", weight: 0, partLabels: [], evidence: [] }])}><PlusIcon className="size-3.5" /> Add skill</Button>
+				{offTotal && (
+					<div role="alert" className="mt-2 rounded-md border border-amber-500/50 px-3 py-2 text-sm" data-testid="study-weights-warning">
+						<p>Weights total {Math.round(totalWeight * 10) / 10}%, not 100%. Fix them, rescale, or keep them as they are.</p>
+						<div className="mt-1 flex gap-2">
+							<Button size="sm" variant="outline" disabled={totalWeight <= 0} onClick={rescale} data-testid="study-weights-rescale">Rescale to 100%</Button>
+							<Button size="sm" variant="ghost" disabled={acceptedTotal === totalWeight} onClick={() => setAcceptedTotal(totalWeight)} data-testid="study-weights-accept">{acceptedTotal === totalWeight ? "Keeping as is" : `Keep ${Math.round(totalWeight * 10) / 10}%`}</Button>
+						</div>
+					</div>
+				)}
 			</fieldset>
 			{error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
 			<div className="mt-4 flex gap-2">

@@ -96,3 +96,9 @@ export function zonedEpoch(date: string, time: string | undefined, tz: string): 
 	}
 	return guess;
 }
+
+/** The wall-clock date and HH:MM of an instant in tz. */
+export function zonedDateTime(epoch: number, tz: string): { date: string; time: string } {
+	const p = zonedParts(epoch, tz);
+	return { date: civilDate(p.year, p.month, p.day), time: `${pad(p.hour)}:${pad(p.minute)}` };
+}

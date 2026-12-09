@@ -12,6 +12,8 @@
  * plugin's companion Markdown; this module never converts them.
  */
 
+import { isValidTimeZone, zonedDateTime } from "./time.ts";
+
 export interface CanvasManifestEntry {
 	/** Absolute path the plugin recorded. */
 	path: string;
@@ -79,4 +81,19 @@ export function parseCanvasManifest(raw: unknown): CanvasManifestSummary | { err
 		entries,
 		skippedAnswerKeys,
 	};
+}
+
+const OFFSET_RE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+/**
+ * Canvas stores dueAt as an instant with its own UTC offset. Returns that
+ * instant as wall-clock `YYYY-MM-DD HH:MM` in tz, or null when dueAt has no
+ * explicit offset (a zoneless time is never guessed) or tz is unknown.
+ */
+export function dueAtInZone(dueAt: string, tz: string): string | null {
+	if (!OFFSET_RE.test(dueAt.trim()) || !isValidTimeZone(tz)) return null;
+	const epoch = Date.parse(dueAt);
+	if (!Number.isFinite(epoch)) return null;
+	const { date, time } = zonedDateTime(epoch, tz);
+	return `${date} ${time}`;
 }

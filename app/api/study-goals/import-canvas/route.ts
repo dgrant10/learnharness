@@ -7,9 +7,9 @@ export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
 	try {
-		const body = (await req.json().catch(() => ({}))) as { folder?: unknown };
+		const body = (await req.json().catch(() => ({}))) as { folder?: unknown; tz?: unknown };
 		if (typeof body.folder !== "string" || !body.folder.trim()) return Response.json({ error: "Enter the exam folder path." }, { status: 400 });
-		return Response.json(await studyGoalsService().importCanvas(body.folder.trim()));
+		return Response.json(await studyGoalsService().importCanvas(body.folder.trim(), typeof body.tz === "string" ? body.tz : undefined));
 	} catch (err) {
 		return studyGoalsErrorResponse(err);
 	}

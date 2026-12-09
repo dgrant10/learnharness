@@ -8,7 +8,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckIcon, CircleIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PencilIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
+import { renormalizeWeights, weightsTotal100 } from "@/src/core";
 import type {
 	ExamPart,
 	ExamProposal,
@@ -53,6 +54,12 @@ export function countdown(deadlineAt: number | null, now: number): string {
 	return `In ${Math.round(hours / 24)} days`;
 }
 
+/** Today rows name the exam, its course and its date, so same-titled exams stay distinguishable. */
+export function goalLabel(goal?: Pick<StudyGoal, "title" | "course" | "deadline">): string {
+	if (!goal) return "";
+	return [goal.title, goal.course, goal.deadline?.date].filter(Boolean).join(" · ");
+}
+
 const STATUS_LABEL: Record<SkillStatus, string> = { gap: "New", learning: "Learning", reopened: "Reopened", verified: "Verified" };
 
 export function StudyGoalsScreen() {
@@ -92,6 +99,10 @@ export function StudyGoalsScreen() {
 		await api(`/api/study-goals/goals/${goal.id}`, json("PATCH", { status: goal.status === "active" ? "paused" : "active" }));
 		await refresh();
 	});
+	const saveGoal = async (goalId: string, body: unknown) => {
+		await api(`/api/study-goals/goals/${goalId}`, json("PUT", body));
+		await refresh();
+	};
 	const setBudget = (dailyMinutes: number) => run("budget", async () => {
 		await api("/api/study-goals", json("PUT", { dailyMinutes }));
 		await refresh();
@@ -121,7 +132,7 @@ export function StudyGoalsScreen() {
 							)}
 							{view.goals.map((goal) => (
 								<ExamPath key={goal.id} goal={goal} progress={view.progress.find((p) => p.goalId === goal.id)} now={now} busy={busy}
-									onLaunch={(skillId) => launch(goal.id, skillId)} onPause={() => togglePause(goal)} />
+									tz={tz} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)} />
 							))}
 						</>
 					)}
@@ -165,7 +176,7 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 					return (
 						<li key={b.id} className="flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm text-muted-foreground">
 							<CheckIcon className="size-4 shrink-0 text-primary" aria-label="Started" />
-							<span className="min-w-0 flex-1 truncate">{skill?.name ?? b.skillId} <span className="text-xs">· {goal?.title}</span></span>
+							<span className="min-w-0 flex-1 truncate">{skill?.name ?? b.skillId} <span className="text-xs">· {goalLabel(goal)}</span></span>
 							{b.chatId && <Button variant="ghost" size="sm" onClick={() => onOpen(b.chatId!)}>Open</Button>}
 						</li>
 					);
@@ -179,7 +190,7 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 							<div className="min-w-0 flex-1">
 								<p className="truncate font-medium">{skill?.name ?? b.skillId}</p>
 								<p className="truncate text-xs text-muted-foreground">
-									{b.type === "teach" ? "Learn" : "Practice"} · {b.minutes} min · {goal?.title}
+									{b.type === "teach" ? "Learn" : "Practice"} · {b.minutes} min · {goalLabel(goal)}
 									{b.reason === "deadline48h" ? ` · exam ${countdown(b.deadlineAt, now).toLowerCase()}` : b.reason === "review" ? " · review" : ""}
 								</p>
 							</div>
@@ -194,10 +205,24 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 	);
 }
 
-function ExamPath({ goal, progress, now, busy, onLaunch, onPause }: {
-	goal: StudyGoal; progress?: GoalProgress; now: number; busy: string | null; onLaunch: (skillId: string) => void; onPause: () => void;
+function ExamPath({ goal, progress, now, busy, tz, onLaunch, onPause, onSave }: {
+	goal: StudyGoal; progress?: GoalProgress; now: number; busy: string | null; tz: string;
+	onLaunch: (skillId: string, type?: "teach" | "practice") => void; onPause: () => void; onSave: (body: unknown) => Promise<void>;
 }) {
+	const [editing, setEditing] = useState(false);
 	const verifiedPct = Math.round(progress?.verifiedWeight ?? 0);
+	if (editing) {
+		return (
+			<GoalForm
+				ariaLabel={`Edit ${goal.title}`} testId="study-edit" heading="Edit date and scope"
+				intro="Change the date, format or skills. Skills you keep stay linked to their progress."
+				initial={{ title: goal.title, course: goal.course ?? "", dated: goal.deadline !== null, date: goal.deadline?.date ?? "", time: goal.deadline?.time ?? "", formatDescription: goal.format.description, parts: goal.format.parts, skills: goal.skills.map((k) => ({ id: k.id, name: k.name, description: k.description, weight: k.weight, partLabels: k.partLabels, evidence: k.evidence })) }}
+				dateNote={goal.deadline ? undefined : <p className="mt-0.5 text-xs text-muted-foreground">This goal has no date yet. Untick "No date yet" and pick one to boost it as the exam gets close.</p>}
+				sourceName={() => "source"} tz={goal.deadline?.tz ?? goal.tz ?? tz} submitLabel="Save" backLabel="Cancel"
+				onSubmit={async (body) => { await onSave(body); setEditing(false); }} onBack={() => setEditing(false)}
+			/>
+		);
+	}
 	return (
 		<section aria-label={goal.title} className={cn("rounded-xl border p-4", goal.status === "paused" && "opacity-70")} data-testid="study-exam">
 			<div className="flex items-start gap-3">
@@ -252,7 +277,19 @@ function AddExam({ tz, onCancel, onDone }: { tz: string; onCancel: () => void; o
 	const [error, setError] = useState<string | null>(null);
 	const [proposal, setProposal] = useState<ProposalRecord | null>(null);
 
-	const addSources = (incoming: StudySource[]) => setSources((prev) => [...prev, ...incoming.filter((s) => !prev.some((p) => p.id === s.id))]);
+	/** Adds new sources by id; returns "duplicate skipped" notices for ones already listed. */
+	const addSources = (incoming: StudySource[], serverDuplicates: string[] = []): string[] => {
+		const known = new Set(sources.map((s) => s.id));
+		const fresh: StudySource[] = [];
+		const notes = serverDuplicates.map((name) => `${name}: duplicate skipped`);
+		for (const s of incoming) {
+			if (known.has(s.id)) { notes.push(`${s.name}: duplicate skipped`); continue; }
+			known.add(s.id);
+			fresh.push(s);
+		}
+		if (fresh.length) setSources((prev) => [...prev, ...fresh]);
+		return notes;
+	};
 	const step = async (key: string, fn: () => Promise<void>) => {
 		setBusy(key); setError(null);
 		try { await fn(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(null); }
@@ -260,14 +297,14 @@ function AddExam({ tz, onCancel, onDone }: { tz: string; onCancel: () => void; o
 	const upload = (files: FileList | null) => files && files.length > 0 && step("upload", async () => {
 		const form = new FormData();
 		for (const f of Array.from(files)) form.append("files", f);
-		const result = await api<{ sources: StudySource[]; refused: Array<{ name: string; error: string }> }>("/api/study-goals/import", { method: "POST", body: form });
-		addSources(result.sources);
-		setNotices(result.refused.map((r) => `${r.name}: ${r.error}`));
+		const result = await api<{ sources: StudySource[]; refused: Array<{ name: string; error: string }>; duplicates?: string[] }>("/api/study-goals/import", { method: "POST", body: form });
+		const dupes = addSources(result.sources, result.duplicates);
+		setNotices([...result.refused.map((r) => `${r.name}: ${r.error}`), ...dupes]);
 	});
 	const canvas = () => step("canvas", async () => {
-		const result = await api<{ sources: StudySource[]; refused: Array<{ name: string; error: string }>; canvas?: { skippedAnswerKeys: number } }>("/api/study-goals/import-canvas", json("POST", { folder }));
-		addSources(result.sources);
-		setNotices([...result.refused.map((r) => `${r.name}: ${r.error}`), ...(result.canvas?.skippedAnswerKeys ? [`Skipped ${result.canvas.skippedAnswerKeys} answer-key file(s).`] : [])]);
+		const result = await api<{ sources: StudySource[]; refused: Array<{ name: string; error: string }>; duplicates?: string[]; canvas?: { skippedAnswerKeys: number } }>("/api/study-goals/import-canvas", json("POST", { folder, tz }));
+		const dupes = addSources(result.sources, result.duplicates);
+		setNotices([...result.refused.map((r) => `${r.name}: ${r.error}`), ...dupes, ...(result.canvas?.skippedAnswerKeys ? [`Skipped ${result.canvas.skippedAnswerKeys} answer-key file(s).`] : [])]);
 	});
 	const propose = () => step("propose", async () => {
 		const { record } = await api<{ record: ProposalRecord }>("/api/study-goals/proposals", json("POST", { sourceIds: sources.map((s) => s.id) }));
@@ -305,27 +342,56 @@ function AddExam({ tz, onCancel, onDone }: { tz: string; onCancel: () => void; o
 
 function ConfirmExam({ tz, record, sources, onBack, onDone }: { tz: string; record: ProposalRecord; sources: StudySource[]; onBack: () => void; onDone: () => Promise<void> }) {
 	const p = record.proposal;
-	const [title, setTitle] = useState(p.title);
-	const [course, setCourse] = useState(p.course ?? "");
-	const [dated, setDated] = useState(p.date !== null);
-	const [date, setDate] = useState(p.date?.value ?? "");
-	const [time, setTime] = useState(p.date?.time ?? "");
-	const [parts, setParts] = useState<ExamPart[]>(p.format.parts);
-	const [skills, setSkills] = useState<DraftSkill[]>(p.skills.map((s) => ({ name: s.name, description: s.description, weight: s.weight, partLabels: s.partLabels, evidence: s.evidence })));
+	const sourceName = (id: string) => sources.find((s) => s.id === id)?.name ?? "source";
+	return (
+		<GoalForm
+			ariaLabel="Confirm exam" testId="study-confirm" heading="Confirm date and scope"
+			intro="Check what we found. Edit anything that's wrong. Quotes show where each fact came from."
+			initial={{ title: p.title, course: p.course ?? "", dated: p.date !== null, date: p.date?.value ?? "", time: p.date?.time ?? "", formatDescription: p.format.description, parts: p.format.parts, skills: p.skills.map((s) => ({ name: s.name, description: s.description, weight: s.weight, partLabels: s.partLabels, evidence: s.evidence })) }}
+			dateEvidence={p.date?.evidence} noDateFound={p.date === null}
+			sourceName={sourceName} tz={tz} submitLabel="Confirm" submitTestId="study-confirm-submit" backLabel="Back"
+			onSubmit={async (body) => { await api("/api/study-goals/goals", json("POST", { ...(body as object), proposalKey: record.key })); await onDone(); }}
+			onBack={onBack}
+		/>
+	);
+}
+
+interface GoalDraft { title: string; course: string; dated: boolean; date: string; time: string; formatDescription: string; parts: ExamPart[]; skills: DraftSkill[] }
+
+/** The shared date-and-scope form: confirming a proposal and editing a confirmed goal. */
+function GoalForm({ ariaLabel, testId, heading, intro, initial, dateEvidence, noDateFound, dateNote, sourceName, tz, submitLabel, submitTestId, backLabel, onSubmit, onBack }: {
+	ariaLabel: string; testId: string; heading: string; intro: string; initial: GoalDraft;
+	dateEvidence?: { sourceId: string; quote: string; locator?: string }[]; noDateFound?: boolean; dateNote?: React.ReactNode;
+	sourceName: (id: string) => string; tz: string; submitLabel: string; submitTestId?: string; backLabel: string;
+	onSubmit: (body: unknown) => Promise<void>; onBack: () => void;
+}) {
+	const [title, setTitle] = useState(initial.title);
+	const [course, setCourse] = useState(initial.course);
+	const [dated, setDated] = useState(initial.dated);
+	const [date, setDate] = useState(initial.date);
+	const [time, setTime] = useState(initial.time);
+	const [parts, setParts] = useState<ExamPart[]>(initial.parts);
+	const [skills, setSkills] = useState<DraftSkill[]>(initial.skills);
+	const [acceptedTotal, setAcceptedTotal] = useState<number | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
-	const sourceName = (id: string) => sources.find((s) => s.id === id)?.name ?? "source";
-	const totalWeight = skills.reduce((n, s) => n + (Number.isFinite(s.weight) ? s.weight : 0), 0);
+	const weights = skills.map((s) => s.weight);
+	const totalWeight = weights.reduce((n, w) => n + (Number.isFinite(w) ? w : 0), 0);
+	const offTotal = !weightsTotal100(weights);
+	const weightsBlocked = offTotal && acceptedTotal !== totalWeight;
+	const rescale = () => {
+		const next = renormalizeWeights(weights);
+		if (next) setSkills(skills.map((s, i) => ({ ...s, weight: next[i]! })));
+	};
 
-	const confirm = async () => {
+	const submit = async () => {
 		setBusy(true); setError(null);
 		try {
-			await api("/api/study-goals/goals", json("POST", {
-				proposalKey: record.key, title, course: course || undefined,
+			await onSubmit({
+				title, course: course || undefined,
 				deadline: dated ? { date, ...(time ? { time } : {}), tz } : null, tz,
-				format: { description: p.format.description, parts }, skills,
-			}));
-			await onDone();
+				format: { description: initial.formatDescription, parts }, skills,
+			});
 		} catch (err) {
 			setError(err instanceof Error ? err.message : String(err));
 		} finally {
@@ -337,9 +403,9 @@ function ConfirmExam({ tz, record, sources, onBack, onDone }: { tz: string; reco
 	);
 
 	return (
-		<section aria-label="Confirm exam" className="rounded-xl border bg-card p-4" data-testid="study-confirm">
-			<h2 className="text-lg font-medium">Confirm date and scope</h2>
-			<p className="mt-1 text-sm text-muted-foreground">Check what we found. Edit anything that's wrong. Quotes show where each fact came from.</p>
+		<section aria-label={ariaLabel} className="rounded-xl border bg-card p-4" data-testid={testId}>
+			<h2 className="text-lg font-medium">{heading}</h2>
+			<p className="mt-1 text-sm text-muted-foreground">{intro}</p>
 			<div className="mt-4 grid gap-3 sm:grid-cols-2">
 				<label className="text-sm"><span className="mb-1 block text-xs text-muted-foreground">Exam</span><Input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
 				<label className="text-sm"><span className="mb-1 block text-xs text-muted-foreground">Course</span><Input value={course} onChange={(e) => setCourse(e.target.value)} /></label>
@@ -351,7 +417,8 @@ function ConfirmExam({ tz, record, sources, onBack, onDone }: { tz: string; reco
 					<Input type="time" className="w-32" value={time} disabled={!dated} onChange={(e) => setTime(e.target.value)} aria-label="Start time (optional)" />
 					<label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={!dated} onChange={(e) => setDated(!e.target.checked)} /> No date yet</label>
 				</div>
-				{p.date ? quote(p.date.evidence) : <p className="mt-0.5 text-xs text-muted-foreground">No date found in your sources.</p>}
+				{dateEvidence ? quote(dateEvidence) : noDateFound ? <p className="mt-0.5 text-xs text-muted-foreground">No date found in your sources.</p> : null}
+				{dateNote}
 				{dated && !time && <p className="mt-0.5 text-xs text-muted-foreground">Without a time, the deadline is the start of the exam day.</p>}
 			</fieldset>
 			<fieldset className="mt-4">
@@ -370,7 +437,7 @@ function ConfirmExam({ tz, record, sources, onBack, onDone }: { tz: string; reco
 				</ul>
 			</fieldset>
 			<fieldset className="mt-4">
-				<legend className="text-xs text-muted-foreground">Skills · weights total {Math.round(totalWeight)}%</legend>
+				<legend className="text-xs text-muted-foreground">Skills · weights total {Math.round(totalWeight * 10) / 10}%</legend>
 				<ul className="mt-1 flex flex-col gap-1">
 					{skills.map((s, i) => (
 						<li key={i} className="text-sm">
@@ -387,8 +454,8 @@ function ConfirmExam({ tz, record, sources, onBack, onDone }: { tz: string; reco
 			</fieldset>
 			{error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
 			<div className="mt-4 flex gap-2">
-				<Button disabled={busy || (dated && !date)} onClick={() => void confirm()} data-testid="study-confirm-submit">Confirm</Button>
-				<Button variant="ghost" onClick={onBack}>Back</Button>
+				<Button disabled={busy || (dated && !date) || weightsBlocked} onClick={() => void submit()} data-testid={submitTestId}>{submitLabel}</Button>
+				<Button variant="ghost" onClick={onBack}>{backLabel}</Button>
 			</div>
 		</section>
 	);

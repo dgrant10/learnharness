@@ -1,4 +1,4 @@
-import { studyGoalsErrorResponse, studyGoalsService } from "@/src/server";
+import { serverNow, studyGoalsErrorResponse, studyGoalsService } from "@/src/server";
 
 /** POST /api/study-goals/skip {goalId, skillId, tz} — snooze to tomorrow. */
 export const dynamic = "force-dynamic";
@@ -7,7 +7,7 @@ export async function POST(req: Request) {
 	try {
 		const body = (await req.json().catch(() => ({}))) as { goalId?: unknown; skillId?: unknown; tz?: unknown };
 		if (typeof body.goalId !== "string" || typeof body.skillId !== "string") return Response.json({ error: "goalId and skillId are required" }, { status: 400 });
-		studyGoalsService().skip(body.goalId, body.skillId, Date.now(), typeof body.tz === "string" ? body.tz : "");
+		studyGoalsService().skip(body.goalId, body.skillId, serverNow(), typeof body.tz === "string" ? body.tz : "");
 		return Response.json({ ok: true });
 	} catch (err) {
 		return studyGoalsErrorResponse(err);

@@ -57,6 +57,8 @@ export const BACKGROUND_MODEL_ROLES = [
 	// (agent.models.sideQuestion). The role itself runs in the foreground,
 	// despite the list's name.
 	"sideQuestion",
+	// Study Goals exam-scope proposer (cheap slot).
+	"goalProposer",
 ] as const;
 
 export type BackgroundModelRole = (typeof BACKGROUND_MODEL_ROLES)[number];
@@ -335,6 +337,7 @@ export const ROLE_SLOT: Readonly<Record<ModelRole, ModelSlotName>> = {
 	auditor: "cheap",
 	visualMaker: "vision",
 	pdfReader: "vision",
+	goalProposer: "cheap",
 	sideQuestion: "strong", // the conversation chain, like prober/teacher (resolveSideQuestionSpec)
 };
 

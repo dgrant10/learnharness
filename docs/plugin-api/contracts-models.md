@@ -8,6 +8,8 @@
 - [CatalogProvider](#catalogprovider) — supporting declaration
 - [ModelCatalogEntry](#modelcatalogentry) — supporting declaration
 - [ModelCatalogResponse](#modelcatalogresponse)
+- [OptionalRolePinRole](#optionalrolepinrole) — supporting declaration
+- [RolePin](#rolepin) — supporting declaration
 - [RolePins](#rolepins) — supporting declaration
 - [SlotPins](#slotpins) — supporting declaration
 
@@ -307,7 +309,19 @@ provider has currently selectable models; inspect models and keyPresent.
 providers: CatalogProvider[];
 ```
 
-## RolePins
+## OptionalRolePinRole
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+Roles added after plugin API v1 shipped are optional here, so plugins
+that construct a full RolePins literal keep type-checking. The host
+always fills every role.
+
+```ts
+export type OptionalRolePinRole = "goalProposer";
+```
+
+## RolePin
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
 
@@ -316,16 +330,58 @@ tier slot. Null means no model is configured and work requiring that role
 is unavailable; there is no implicit factory model fallback.
 
 ```ts
-export type RolePins = Record<BackgroundModelRole, {
+export type RolePin = {
     model: {
         provider: string;
         id: string;
     };
     thinkingLevel?: ThinkingLevel;
-} | null>;
+} | null;
 ```
 
-**Related types:** [BackgroundModelRole](settings.md#backgroundmodelrole).
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [model](#rolepin-model)
+- [model.provider](#rolepin-modelprovider)
+- [model.id](#rolepin-modelid)
+- [thinkingLevel](#rolepin-thinkinglevel)
+
+### RolePin model
+
+```ts
+model: {
+    provider: string;
+    id: string;
+};
+```
+
+### RolePin model.provider
+
+```ts
+provider: string;
+```
+
+### RolePin model.id
+
+```ts
+id: string;
+```
+
+### RolePin thinkingLevel
+
+```ts
+thinkingLevel?: ThinkingLevel;
+```
+
+## RolePins
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+```ts
+export type RolePins = Record<Exclude<BackgroundModelRole, OptionalRolePinRole>, RolePin> & Partial<Record<OptionalRolePinRole, RolePin>>;
+```
+
+**Related types:** [BackgroundModelRole](settings.md#backgroundmodelrole), [OptionalRolePinRole](contracts-models.md#optionalrolepinrole), [RolePin](contracts-models.md#rolepin).
 
 ## SlotPins
 

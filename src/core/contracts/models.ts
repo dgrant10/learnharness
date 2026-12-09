@@ -37,10 +37,13 @@ export interface CatalogDefaults {
 /** Resolved model choice per background role: role override, then its assigned
  * tier slot. Null means no model is configured and work requiring that role
  * is unavailable; there is no implicit factory model fallback. */
-export type RolePins = Record<
-	BackgroundModelRole,
-	{ model: { provider: string; id: string }; thinkingLevel?: ThinkingLevel } | null
->;
+export type RolePin = { model: { provider: string; id: string }; thinkingLevel?: ThinkingLevel } | null;
+/** Roles added after plugin API v1 shipped are optional here, so plugins
+ * that construct a full RolePins literal keep type-checking. The host
+ * always fills every role. */
+export type OptionalRolePinRole = "goalProposer";
+export type RolePins = Record<Exclude<BackgroundModelRole, OptionalRolePinRole>, RolePin> &
+	Partial<Record<OptionalRolePinRole, RolePin>>;
 
 /** Resolved model choice for each slot tier. Null means that tier has no model;
  * configured entries include optional thinking and cache-retention preferences. */

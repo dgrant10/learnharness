@@ -1,0 +1,395 @@
+"use client";
+
+/**
+ * Study Goals screen: one Today queue across exams, a skill path per exam,
+ * and the add-exam flow (import → proposal → confirm date and scope).
+ * Every block opens one Teaching or Practice chat through the ordinary
+ * opening-prompt hand-over; the server owns scheduling and evidence.
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { CheckIcon, CircleIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
+import type {
+	ExamPart,
+	ExamProposal,
+	GoalProgress,
+	ProposalRecord,
+	SkillStatus,
+	StudyGoal,
+	StudySettings,
+	StudySource,
+	TodayBlock,
+	TodayQueue,
+} from "@/src/core";
+import { TopBar } from "@/components/top-bar";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { stashOpeningPrompt, OPENING_PROMPT_FAILURE } from "@/components/opening-prompt";
+import { cn } from "@/lib/utils";
+
+interface TodayView {
+	queue: TodayQueue;
+	goals: StudyGoal[];
+	progress: GoalProgress[];
+	settings: StudySettings;
+	sources: StudySource[];
+}
+
+const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+	const res = await fetch(url, init);
+	const body = (await res.json().catch(() => ({}))) as T & { error?: string };
+	if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+	return body;
+}
+const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+
+export function countdown(deadlineAt: number | null, now: number): string {
+	if (deadlineAt === null) return "No date";
+	const hours = (deadlineAt - now) / 3_600_000;
+	if (hours <= 0) return "Past";
+	if (hours < 48) return `In ${Math.max(1, Math.round(hours))} h`;
+	return `In ${Math.round(hours / 24)} days`;
+}
+
+const STATUS_LABEL: Record<SkillStatus, string> = { gap: "New", learning: "Learning", reopened: "Reopened", verified: "Verified" };
+
+export function StudyGoalsScreen() {
+	const router = useRouter();
+	const [view, setView] = useState<TodayView | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [busy, setBusy] = useState<string | null>(null);
+	const [adding, setAdding] = useState(false);
+	const tz = useMemo(browserTz, []);
+	const now = Date.now();
+
+	const refresh = useCallback(async () => {
+		try {
+			setView(await api<TodayView>(`/api/study-goals?tz=${encodeURIComponent(tz)}`));
+			setError(null);
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		}
+	}, [tz]);
+	useEffect(() => { void refresh(); }, [refresh]);
+
+	const run = async (key: string, fn: () => Promise<void>) => {
+		setBusy(key);
+		try { await fn(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(null); }
+	};
+
+	const launch = (goalId: string, skillId: string, type?: "teach" | "practice") => run(`launch:${goalId}:${skillId}`, async () => {
+		const result = await api<{ chatId: string; openingText: string; needsOpening: boolean }>("/api/study-goals/launch", json("POST", { goalId, skillId, type, tz }));
+		if (result.needsOpening && !stashOpeningPrompt(result.chatId, result.openingText)) throw new Error(OPENING_PROMPT_FAILURE);
+		router.push(`/chat/${result.chatId}`);
+	});
+	const skip = (goalId: string, skillId: string) => run(`skip:${goalId}:${skillId}`, async () => {
+		await api("/api/study-goals/skip", json("POST", { goalId, skillId, tz }));
+		await refresh();
+	});
+	const togglePause = (goal: StudyGoal) => run(`pause:${goal.id}`, async () => {
+		await api(`/api/study-goals/goals/${goal.id}`, json("PATCH", { status: goal.status === "active" ? "paused" : "active" }));
+		await refresh();
+	});
+	const setBudget = (dailyMinutes: number) => run("budget", async () => {
+		await api("/api/study-goals", json("PUT", { dailyMinutes }));
+		await refresh();
+	});
+
+	const skillName = (b: TodayBlock) => {
+		const goal = view?.goals.find((g) => g.id === b.goalId);
+		return { goal, skill: goal?.skills.find((s) => s.id === b.skillId) };
+	};
+
+	return (
+		<div className="flex h-dvh min-w-0 flex-col">
+			<TopBar>
+				<h1 className="min-w-0 truncate font-title text-3xl tracking-tight">Study goals</h1>
+				<div className="min-w-4 flex-1" aria-hidden="true" />
+				<Button variant="ghost" size="sm" onClick={() => setAdding(true)} data-testid="study-add-exam"><PlusIcon className="size-4" /> Add exam</Button>
+			</TopBar>
+			<div className="min-h-0 flex-1 overflow-y-auto">
+				<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6">
+					{error && <p role="alert" className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">{error}</p>}
+					{adding && <AddExam tz={tz} onCancel={() => setAdding(false)} onDone={async () => { setAdding(false); await refresh(); }} />}
+					{!view ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : (
+						<>
+							<TodayCard view={view} now={now} busy={busy} skillName={skillName} onStart={(b) => launch(b.goalId, b.skillId, b.type)} onOpen={(chatId) => router.push(`/chat/${chatId}`)} onSkip={(b) => skip(b.goalId, b.skillId)} onBudget={setBudget} />
+							{view.goals.length === 0 && !adding && (
+								<p className="text-sm text-muted-foreground">No exams yet. Add one from your syllabus, study guide or a Canvas exam folder.</p>
+							)}
+							{view.goals.map((goal) => (
+								<ExamPath key={goal.id} goal={goal} progress={view.progress.find((p) => p.goalId === goal.id)} now={now} busy={busy}
+									onLaunch={(skillId) => launch(goal.id, skillId)} onPause={() => togglePause(goal)} />
+							))}
+						</>
+					)}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudget }: {
+	view: TodayView; now: number; busy: string | null;
+	skillName: (b: TodayBlock) => { goal?: StudyGoal; skill?: { name: string } };
+	onStart: (b: TodayBlock) => void; onOpen: (chatId: string) => void; onSkip: (b: TodayBlock) => void; onBudget: (minutes: number) => void;
+}) {
+	const { queue } = view;
+	const pct = Math.min(100, Math.round((queue.usedMinutes / Math.max(1, queue.budgetMinutes)) * 100));
+	const next = queue.upcoming[0];
+	return (
+		<section aria-labelledby="today-heading" className="rounded-xl border bg-card p-4" data-testid="study-today">
+			<div className="flex items-center gap-3">
+				<div className="relative size-12 shrink-0" aria-hidden="true">
+					<div className="absolute inset-0 rounded-full" style={{ background: `conic-gradient(var(--primary) ${pct * 3.6}deg, var(--muted) 0deg)` }} />
+					<div className="absolute inset-1.5 flex items-center justify-center rounded-full bg-card text-[11px] font-medium">{pct}%</div>
+				</div>
+				<div className="min-w-0 flex-1">
+					<h2 id="today-heading" className="text-lg font-medium">Today</h2>
+					<p className="text-xs text-muted-foreground">{queue.usedMinutes} of {queue.budgetMinutes} min · {queue.localDate}</p>
+				</div>
+				<label className="flex items-center gap-1 text-xs text-muted-foreground">
+					Daily
+					<select className="rounded border bg-background px-1 py-0.5 text-xs" value={queue.budgetMinutes} disabled={busy === "budget"}
+						onChange={(e) => onBudget(Number(e.target.value))}>
+						{[15, 30, 45, 60, 90, 120].map((m) => <option key={m} value={m}>{m} min</option>)}
+					</select>
+				</label>
+			</div>
+			{next && <p className="mt-3 text-sm">Next: <span className="font-medium">{skillName(next).skill?.name ?? next.skillId}</span></p>}
+			<ol className="mt-3 flex flex-col gap-2">
+				{queue.done.map((b) => {
+					const { goal, skill } = skillName(b);
+					return (
+						<li key={b.id} className="flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm text-muted-foreground">
+							<CheckIcon className="size-4 shrink-0 text-primary" aria-label="Started" />
+							<span className="min-w-0 flex-1 truncate">{skill?.name ?? b.skillId} <span className="text-xs">· {goal?.title}</span></span>
+							{b.chatId && <Button variant="ghost" size="sm" onClick={() => onOpen(b.chatId!)}>Open</Button>}
+						</li>
+					);
+				})}
+				{queue.upcoming.map((b) => {
+					const { goal, skill } = skillName(b);
+					const Icon = b.type === "teach" ? GraduationCapIcon : DumbbellIcon;
+					return (
+						<li key={b.id} className="flex items-center gap-3 rounded-lg border px-3 py-2 text-sm" data-testid="study-block">
+							<Icon className="size-4 shrink-0" aria-hidden="true" />
+							<div className="min-w-0 flex-1">
+								<p className="truncate font-medium">{skill?.name ?? b.skillId}</p>
+								<p className="truncate text-xs text-muted-foreground">
+									{b.type === "teach" ? "Learn" : "Practice"} · {b.minutes} min · {goal?.title}
+									{b.reason === "deadline48h" ? ` · exam ${countdown(b.deadlineAt, now).toLowerCase()}` : b.reason === "review" ? " · review" : ""}
+								</p>
+							</div>
+							<Button size="sm" disabled={busy !== null} onClick={() => onStart(b)}><PlayIcon className="size-3.5" /> Start</Button>
+							<Button variant="ghost" size="icon" aria-label="Skip until tomorrow" title="Skip until tomorrow" disabled={busy !== null} onClick={() => onSkip(b)}><SkipForwardIcon className="size-4" /></Button>
+						</li>
+					);
+				})}
+			</ol>
+			{queue.upcoming.length === 0 && <p className="mt-2 text-sm text-muted-foreground">{queue.usedMinutes >= queue.budgetMinutes ? "Today's budget is done." : "Nothing queued for today."}</p>}
+		</section>
+	);
+}
+
+function ExamPath({ goal, progress, now, busy, onLaunch, onPause }: {
+	goal: StudyGoal; progress?: GoalProgress; now: number; busy: string | null; onLaunch: (skillId: string) => void; onPause: () => void;
+}) {
+	const verifiedPct = Math.round(progress?.verifiedWeight ?? 0);
+	return (
+		<section aria-label={goal.title} className={cn("rounded-xl border p-4", goal.status === "paused" && "opacity-70")} data-testid="study-exam">
+			<div className="flex items-start gap-3">
+				<div className="min-w-0 flex-1">
+					<h2 className="truncate text-lg font-medium">{goal.title}</h2>
+					<p className="text-xs text-muted-foreground">
+						{goal.course ? `${goal.course} · ` : ""}{goal.deadline ? `${goal.deadline.date}${goal.deadline.time ? ` ${goal.deadline.time}` : ""} · ${countdown(progress?.deadlineAt ?? null, now)}` : "No date yet"}
+						{goal.status === "paused" ? " · paused" : ""}
+					</p>
+				</div>
+				<Button variant="ghost" size="sm" disabled={busy !== null} onClick={onPause}>
+					{goal.status === "active" ? <><PauseIcon className="size-3.5" /> Pause</> : <><PlayIcon className="size-3.5" /> Resume</>}
+				</Button>
+			</div>
+			<div className="mt-3">
+				<div className="flex justify-between text-xs text-muted-foreground"><span>Verified {verifiedPct}% of points</span><span>Mock target {Math.round(goal.mockTarget * 100)}%</span></div>
+				<div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={verifiedPct} aria-valuemin={0} aria-valuemax={100}>
+					<div className="h-full rounded-full bg-primary" style={{ width: `${verifiedPct}%` }} />
+				</div>
+			</div>
+			<ol className="mt-4 flex flex-col">
+				{goal.skills.map((skill, i) => {
+					const status = progress?.skills.find((s) => s.skillId === skill.id)?.status ?? "gap";
+					return (
+						<li key={skill.id} className="relative flex items-center gap-3 py-1.5">
+							{i < goal.skills.length - 1 && <span aria-hidden="true" className="absolute left-[13px] top-8 h-[calc(100%-1rem)] w-px bg-border" />}
+							<button type="button" disabled={busy !== null} onClick={() => onLaunch(skill.id)} title={`Study ${skill.name} now`}
+								className={cn("relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
+									status === "verified" ? "border-primary bg-primary text-primary-foreground" : status === "gap" ? "border-border bg-background" : "border-primary bg-background text-primary")}>
+								{status === "verified" ? <CheckIcon className="size-3.5" /> : <CircleIcon className="size-2.5" fill={status === "gap" ? "none" : "currentColor"} />}
+								<span className="sr-only">Study {skill.name} now</span>
+							</button>
+							<span className="min-w-0 flex-1 truncate text-sm">{skill.name}</span>
+							<span className="text-xs text-muted-foreground">{STATUS_LABEL[status]} · {Math.round(skill.weight)}%</span>
+						</li>
+					);
+				})}
+			</ol>
+		</section>
+	);
+}
+
+// ─── Add exam: import → proposal → confirm ──────────────────────────────────
+
+interface DraftSkill { id?: string; name: string; description?: string; weight: number; partLabels: string[]; evidence: ExamProposal["skills"][number]["evidence"] }
+
+function AddExam({ tz, onCancel, onDone }: { tz: string; onCancel: () => void; onDone: () => Promise<void> }) {
+	const [sources, setSources] = useState<StudySource[]>([]);
+	const [notices, setNotices] = useState<string[]>([]);
+	const [folder, setFolder] = useState("");
+	const [busy, setBusy] = useState<string | null>(null);
+	const [error, setError] = useState<string | null>(null);
+	const [proposal, setProposal] = useState<ProposalRecord | null>(null);
+
+	const addSources = (incoming: StudySource[]) => setSources((prev) => [...prev, ...incoming.filter((s) => !prev.some((p) => p.id === s.id))]);
+	const step = async (key: string, fn: () => Promise<void>) => {
+		setBusy(key); setError(null);
+		try { await fn(); } catch (err) { setError(err instanceof Error ? err.message : String(err)); } finally { setBusy(null); }
+	};
+	const upload = (files: FileList | null) => files && files.length > 0 && step("upload", async () => {
+		const form = new FormData();
+		for (const f of Array.from(files)) form.append("files", f);
+		const result = await api<{ sources: StudySource[]; refused: Array<{ name: string; error: string }> }>("/api/study-goals/import", { method: "POST", body: form });
+		addSources(result.sources);
+		setNotices(result.refused.map((r) => `${r.name}: ${r.error}`));
+	});
+	const canvas = () => step("canvas", async () => {
+		const result = await api<{ sources: StudySource[]; refused: Array<{ name: string; error: string }>; canvas?: { skippedAnswerKeys: number } }>("/api/study-goals/import-canvas", json("POST", { folder }));
+		addSources(result.sources);
+		setNotices([...result.refused.map((r) => `${r.name}: ${r.error}`), ...(result.canvas?.skippedAnswerKeys ? [`Skipped ${result.canvas.skippedAnswerKeys} answer-key file(s).`] : [])]);
+	});
+	const propose = () => step("propose", async () => {
+		const { record } = await api<{ record: ProposalRecord }>("/api/study-goals/proposals", json("POST", { sourceIds: sources.map((s) => s.id) }));
+		setProposal(record);
+	});
+
+	if (proposal) return <ConfirmExam tz={tz} record={proposal} sources={sources} onBack={() => setProposal(null)} onDone={onDone} />;
+	return (
+		<section aria-label="Add exam" className="rounded-xl border bg-card p-4" data-testid="study-intake">
+			<div className="flex items-center">
+				<h2 className="flex-1 text-lg font-medium">Add an exam</h2>
+				<Button variant="ghost" size="icon" aria-label="Cancel" onClick={onCancel}><XIcon className="size-4" /></Button>
+			</div>
+			<p className="mt-1 text-sm text-muted-foreground">Import your syllabus, study guide or exam info. We propose the date, format and skills; you confirm.</p>
+			<div className="mt-3 flex flex-col gap-3">
+				<label className="text-sm">
+					<span className="mb-1 block text-xs text-muted-foreground">Files (PDF, Markdown, text)</span>
+					<input type="file" multiple accept=".pdf,.md,.markdown,.txt" disabled={busy !== null} onChange={(e) => void upload(e.target.files)} />
+				</label>
+				<div className="flex items-end gap-2">
+					<label className="min-w-0 flex-1 text-sm">
+						<span className="mb-1 block text-xs text-muted-foreground">Or a Canvas Study exam folder (contains exam-manifest.json)</span>
+						<Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="~/Documents/CSU-Canvas-Archive/…/_exams/final" />
+					</label>
+					<Button variant="outline" size="sm" disabled={busy !== null || !folder.trim()} onClick={() => void canvas()}>Read folder</Button>
+				</div>
+				{sources.length > 0 && <ul className="text-sm">{sources.map((s) => <li key={s.id} className="truncate">· {s.name} <span className="text-xs text-muted-foreground">({s.kind})</span></li>)}</ul>}
+				{notices.map((n) => <p key={n} className="text-xs text-muted-foreground">{n}</p>)}
+				{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+				<div><Button disabled={busy !== null || sources.length === 0} onClick={() => void propose()}>{busy === "propose" ? "Reading…" : "Propose exam plan"}</Button></div>
+			</div>
+		</section>
+	);
+}
+
+function ConfirmExam({ tz, record, sources, onBack, onDone }: { tz: string; record: ProposalRecord; sources: StudySource[]; onBack: () => void; onDone: () => Promise<void> }) {
+	const p = record.proposal;
+	const [title, setTitle] = useState(p.title);
+	const [course, setCourse] = useState(p.course ?? "");
+	const [dated, setDated] = useState(p.date !== null);
+	const [date, setDate] = useState(p.date?.value ?? "");
+	const [time, setTime] = useState(p.date?.time ?? "");
+	const [parts, setParts] = useState<ExamPart[]>(p.format.parts);
+	const [skills, setSkills] = useState<DraftSkill[]>(p.skills.map((s) => ({ name: s.name, description: s.description, weight: s.weight, partLabels: s.partLabels, evidence: s.evidence })));
+	const [error, setError] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const sourceName = (id: string) => sources.find((s) => s.id === id)?.name ?? "source";
+	const totalWeight = skills.reduce((n, s) => n + (Number.isFinite(s.weight) ? s.weight : 0), 0);
+
+	const confirm = async () => {
+		setBusy(true); setError(null);
+		try {
+			await api("/api/study-goals/goals", json("POST", {
+				proposalKey: record.key, title, course: course || undefined,
+				deadline: dated ? { date, ...(time ? { time } : {}), tz } : null, tz,
+				format: { description: p.format.description, parts }, skills,
+			}));
+			await onDone();
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+	const quote = (ev: { sourceId: string; quote: string; locator?: string }[]) => ev.length > 0 && (
+		<p className="mt-0.5 text-xs text-muted-foreground">“{ev[0]!.quote}” — {sourceName(ev[0]!.sourceId)}{ev[0]!.locator ? `, ${ev[0]!.locator}` : ""}</p>
+	);
+
+	return (
+		<section aria-label="Confirm exam" className="rounded-xl border bg-card p-4" data-testid="study-confirm">
+			<h2 className="text-lg font-medium">Confirm date and scope</h2>
+			<p className="mt-1 text-sm text-muted-foreground">Check what we found. Edit anything that's wrong. Quotes show where each fact came from.</p>
+			<div className="mt-4 grid gap-3 sm:grid-cols-2">
+				<label className="text-sm"><span className="mb-1 block text-xs text-muted-foreground">Exam</span><Input value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+				<label className="text-sm"><span className="mb-1 block text-xs text-muted-foreground">Course</span><Input value={course} onChange={(e) => setCourse(e.target.value)} /></label>
+			</div>
+			<fieldset className="mt-4">
+				<legend className="text-xs text-muted-foreground">Exam date</legend>
+				<div className="mt-1 flex flex-wrap items-center gap-2">
+					<Input type="date" className="w-44" value={date} disabled={!dated} onChange={(e) => setDate(e.target.value)} aria-label="Exam date" />
+					<Input type="time" className="w-32" value={time} disabled={!dated} onChange={(e) => setTime(e.target.value)} aria-label="Start time (optional)" />
+					<label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={!dated} onChange={(e) => setDated(!e.target.checked)} /> No date yet</label>
+				</div>
+				{p.date ? quote(p.date.evidence) : <p className="mt-0.5 text-xs text-muted-foreground">No date found in your sources.</p>}
+				{dated && !time && <p className="mt-0.5 text-xs text-muted-foreground">Without a time, the deadline is the start of the exam day.</p>}
+			</fieldset>
+			<fieldset className="mt-4">
+				<legend className="text-xs text-muted-foreground">Format · {parts.reduce((n, x) => n + x.points, 0)} points</legend>
+				<ul className="mt-1 flex flex-col gap-1">
+					{parts.map((part, i) => (
+						<li key={i} className="text-sm">
+							<div className="flex items-center gap-2">
+								<Input className="flex-1" value={part.label} aria-label="Part name" onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+								<Input type="number" className="w-20" value={part.points} aria-label="Points" onChange={(e) => setParts(parts.map((x, j) => (j === i ? { ...x, points: Number(e.target.value) } : x)))} />
+								<span className="w-28 text-xs text-muted-foreground">{part.itemCount ? `${part.itemCount} × ` : ""}{part.itemType}</span>
+							</div>
+							{quote(part.evidence)}
+						</li>
+					))}
+				</ul>
+			</fieldset>
+			<fieldset className="mt-4">
+				<legend className="text-xs text-muted-foreground">Skills · weights total {Math.round(totalWeight)}%</legend>
+				<ul className="mt-1 flex flex-col gap-1">
+					{skills.map((s, i) => (
+						<li key={i} className="text-sm">
+							<div className="flex items-center gap-2">
+								<Input className="flex-1" value={s.name} aria-label="Skill" onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+								<Input type="number" className="w-20" value={s.weight} aria-label="Weight %" onChange={(e) => setSkills(skills.map((x, j) => (j === i ? { ...x, weight: Number(e.target.value) } : x)))} />
+								<Button variant="ghost" size="icon" aria-label={`Remove ${s.name}`} onClick={() => setSkills(skills.filter((_, j) => j !== i))}><XIcon className="size-4" /></Button>
+							</div>
+							{quote(s.evidence)}
+						</li>
+					))}
+				</ul>
+				<Button variant="ghost" size="sm" className="mt-1" onClick={() => setSkills([...skills, { name: "", weight: 0, partLabels: [], evidence: [] }])}><PlusIcon className="size-3.5" /> Add skill</Button>
+			</fieldset>
+			{error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
+			<div className="mt-4 flex gap-2">
+				<Button disabled={busy || (dated && !date)} onClick={() => void confirm()} data-testid="study-confirm-submit">Confirm</Button>
+				<Button variant="ghost" onClick={onBack}>Back</Button>
+			</div>
+		</section>
+	);
+}

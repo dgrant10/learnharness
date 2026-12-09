@@ -4,7 +4,7 @@
 import katex from "katex";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mathFromMarkdown } from "mdast-util-math";
-import { math } from "micromark-extension-math";
+import { currencyAwareMath, isCurrencyDigit } from "./markdown-math.ts";
 
 export type ContentSpan =
 	| { kind: "prose"; raw: string }
@@ -77,7 +77,7 @@ function escapedFenceRanges(text: string, native: LiteralRange[]): { fences: Lit
  * ranges, including nested quotes/lists and implicit container endings.
  * Keep source offsets: never serialize the AST back into Markdown. */
 function nativeLiteralRanges(text: string, offset = 0): LiteralRange[] {
-	const pending: MarkdownNode[] = [fromMarkdown(text, { extensions: [math({ singleDollarTextMath: true })], mdastExtensions: [mathFromMarkdown()] })];
+	const pending: MarkdownNode[] = [fromMarkdown(text, { extensions: [currencyAwareMath()], mdastExtensions: [mathFromMarkdown()] })];
 	const ranges: LiteralRange[] = [];
 	while (pending.length) {
 		const node = pending.pop()!;
@@ -119,7 +119,9 @@ export function readContentSpans(text: string): ContentSpan[] {
 				if (text.startsWith(close, j) && !escaped(text, j)) { at = j; after = j + 2; break; }
 			}
 		} else if (text[i] === "$" && !escaped(text, i)) {
-			const size = runLength(text, i, "$"); open = "$".repeat(size);
+			const size = runLength(text, i, "$");
+			if (size === 1 && isCurrencyDigit(text.charCodeAt(i + 1))) { i++; continue; }
+			open = "$".repeat(size);
 			const eol = text.indexOf("\n", i + size);
 			const before = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);
 			display = size >= 2 && /^[ \t]{0,3}$/.test(before) && !text.slice(i + size, eol < 0 ? text.length : eol).includes("$");
@@ -137,7 +139,12 @@ export function readContentSpans(text: string): ContentSpan[] {
 					if (j >= barrier || blankLine.test(text.slice(j))) break;
 					if (text[j] === "$" && !escaped(text, j)) {
 						const n = runLength(text, j, "$");
-						if (n === size) { at = j; close = open; after = j + n; break; }
+						if (n === size) {
+							if (size > 1 || !isCurrencyDigit(text.charCodeAt(j + 1))) {
+								at = j; close = open; after = j + n;
+							}
+							break;
+						}
 						j += n;
 					} else j++;
 				}

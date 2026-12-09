@@ -69,3 +69,30 @@ test("a settings.json with a backup is restored, so it is never offered for rese
 	assert.equal((readSettings() as { theme?: string }).theme, "a");
 	assert.deepEqual((await GET().json()).resettable, []);
 });
+
+test("reset restores a valid backup first when the process stopped after quarantine, and only then falls back to defaults", async () => {
+	const dir = path.dirname(SETTINGS_FILE);
+	const backups = path.join(dir, ".backups", "settings.json");
+	writeSettings({ version: 1, theme: "kept" });
+	writeSettings({ version: 1, theme: "newer" });
+	// A stop after the damaged file was set aside but before the restore.
+	fs.renameSync(SETTINGS_FILE, SETTINGS_FILE + ".corrupt-20990101000000000-00000000-0000-0000-0000-000000000001");
+	assert.equal(fs.existsSync(SETTINGS_FILE), false);
+	assert.deepEqual((await GET().json()).resettable, [], "a valid backup exists: reset is not offered");
+
+	const response = await post({ action: "reset", file: "settings.json" });
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).outcome, "restored");
+	assert.equal((readSettings() as { theme?: string }).theme, "kept", "the backup was restored, not defaults");
+
+	// Only unparseable backups left: reset is offered and falls back to defaults.
+	fs.rmSync(SETTINGS_FILE);
+	fs.rmSync(backups, { recursive: true, force: true });
+	fs.mkdirSync(backups, { recursive: true });
+	fs.writeFileSync(path.join(backups, "latest"), "{ not valid");
+	fs.writeFileSync(SETTINGS_FILE + ".corrupt-20990101000000000-00000000-0000-0000-0000-000000000002", "{ torn");
+	assert.deepEqual((await GET().json()).resettable, ["settings.json"]);
+	const fallback = await post({ action: "reset", file: "settings.json" });
+	assert.equal((await fallback.json()).outcome, "reset");
+	assert.equal(readSettings(), null);
+});

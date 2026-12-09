@@ -18,8 +18,10 @@ export function listResettableStores(): string[] {
 	return hasUnrecoveredDamage(SETTINGS_FILE) ? ["settings.json"] : [];
 }
 
-export function resetDamagedStoreToDefaults(name: string): boolean {
-	if (name !== "settings.json" || !resetDamagedStore(SETTINGS_FILE)) return false;
-	emit("store-damage", {});
-	return true;
+/** Restores a valid backup when there is one; otherwise resets to defaults. */
+export function resetDamagedStoreToDefaults(name: string): "restored" | "reset" | undefined {
+	if (name !== "settings.json") return undefined;
+	const outcome = resetDamagedStore(SETTINGS_FILE);
+	if (outcome) emit("store-damage", {});
+	return outcome;
 }

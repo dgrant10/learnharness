@@ -20,7 +20,11 @@ marks the damage handled, so the missing file reads as unset (defaults) and
 writes work again. The damaged copy is kept and still listed. The route
 returns 409 for any other file or when nothing needs resetting, and 400 for a
 malformed body. A `settings.json` that has a backup is restored automatically
-and is never offered for reset. Note that defaults mean file access is
+and is never offered for reset: the listing offers Reset only when no valid
+backup exists. If the process stopped after quarantine but before the restore
+and the Reset request still arrives, the server restores the newest valid
+backup first (response `outcome: "restored"`) and only falls back to defaults
+(`outcome: "reset"`) when no backup restores. Note that defaults mean file access is
 unrestricted again, which is the same as a fresh install.
 
 Tests: `tests/store-damage-followup.test.ts`.

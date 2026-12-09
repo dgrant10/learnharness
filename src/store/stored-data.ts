@@ -46,7 +46,8 @@ export function parseJsonLines(text: string): unknown[] {
 	return text.split("\n").filter(line => line.trim().length > 0).map(line => JSON.parse(line));
 }
 
-function restore<T>(file: string, quarantine: string, parse: (text: string) => T): { value: T; text: string } {
+/** Backups that parse, newest first. */
+function* validBackups<T>(file: string, parse: (text: string) => T): Generator<{ name: string; value: T; text: string }> {
 	const dir = backupDir(file);
 	const names = namesIn(dir);
 	const dated = names
@@ -63,6 +64,12 @@ function restore<T>(file: string, quarantine: string, parse: (text: string) => T
 			if (error instanceof SyntaxError) continue;
 			throw error;
 		}
+		yield { name, value, text };
+	}
+}
+
+function restore<T>(file: string, quarantine: string, parse: (text: string) => T): { value: T; text: string } {
+	for (const { name, value, text } of validBackups(file, parse)) {
 		writeFileAtomicSync(file, text, { mode: 0o600 });
 		writeFileAtomicSync(quarantine + ".restored", "", { mode: 0o600 });
 		console.warn(`[store] restored ${file} from ${name}`);
@@ -193,10 +200,12 @@ export function prepareStoredWrite(file: string, parse: (text: string) => unknow
 	}
 }
 
-/** True when `file` is missing and its newest damaged copy was never recovered:
- *  every read throws StoredDataCorruptError until someone resets it. */
-export function hasUnrecoveredDamage(file: string): boolean {
-	return unrecoveredQuarantine(file) !== undefined;
+/** True when `file` is missing, its newest damaged copy was never recovered,
+ *  and no valid backup exists: every read throws StoredDataCorruptError until
+ *  someone resets it. With a valid backup the next read restores it instead
+ *  (for example after a stop between quarantine and restore). */
+export function hasUnrecoveredDamage(file: string, parse: (text: string) => unknown = JSON.parse): boolean {
+	return unrecoveredQuarantine(file) !== undefined && validBackups(file, parse).next().done === true;
 }
 
 function unrecoveredQuarantine(file: string): string | undefined {
@@ -207,12 +216,21 @@ function unrecoveredQuarantine(file: string): string | undefined {
 	return latest && !names.includes(latest + ".restored") ? path.join(dir, latest) : undefined;
 }
 
-/** The owner chose to start over: mark the damage handled so the missing file
- *  reads as absent (defaults). The damaged copy is kept untouched. */
-export function resetDamagedStore(file: string): boolean {
+/** The owner chose to start over. A valid backup is restored first, so a reset
+ *  never discards recoverable data. Only when none restores is the damage
+ *  marked handled, so the missing file reads as absent (defaults). The damaged
+ *  copy is kept untouched. Returns what happened, or undefined when there was
+ *  nothing unrecovered. */
+export function resetDamagedStore(file: string, parse: (text: string) => unknown = JSON.parse): "restored" | "reset" | undefined {
 	const quarantine = unrecoveredQuarantine(file);
-	if (!quarantine) return false;
+	if (!quarantine) return undefined;
+	try {
+		restore(file, quarantine, parse);
+		return "restored";
+	} catch (error) {
+		if (!(error instanceof StoredDataCorruptError)) throw error;
+	}
 	writeFileAtomicSync(quarantine + ".restored", "", { mode: 0o600 });
 	console.warn(`[store] reset ${file} to defaults at the owner's request; kept ${quarantine}`);
-	return true;
+	return "reset";
 }

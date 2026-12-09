@@ -359,12 +359,14 @@ describe("source access: credential case aliases on the fixture filesystem", () 
 
 describe("source access: path spelling", () => {
 	it("covers all donor home locations, case-insensitively and with segment boundaries", () => {
-		const locations = [".claude", ".codex", ".cursor", ".gemini", ".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "Library/Keychains", "Library/Cookies", "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge", "Library/Application Support/Firefox", ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", "AppData/Local/Google/Chrome", "AppData/Local/BraveSoftware", "AppData/Local/Microsoft/Edge", "AppData/Roaming/Mozilla"];
+		const locations = [".claude", ".codex", ".cursor", ".gemini", ".ssh", ".gnupg", ".aws", ".azure", ".config/gcloud", ".kube", ".docker", ".netrc", ".npmrc", ".pypirc", ".git-credentials", "Library/Keychains", "Library/Cookies", "Library/Safari", "Library/Application Support/Google/Chrome", "Library/Application Support/BraveSoftware", "Library/Application Support/Microsoft Edge", "Library/Application Support/Firefox", ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware", ".config/microsoft-edge", ".config/csu-canvas", "AppData/Local/Google/Chrome", "AppData/Local/BraveSoftware", "AppData/Local/Microsoft/Edge", "AppData/Roaming/Mozilla"];
 		for (const location of locations) {
 			assert.equal(isSensitivePath(path.join(home, location)), true, location);
 			assert.equal(isSensitivePath(path.join(home, location.toUpperCase(), "child")), true, location);
 			assert.equal(isSensitivePath(path.join(home, `${location}-lookalike`, "child")), false, location);
 		}
+		assert.throws(() => resolveSourcePath("~/.config/csu-canvas/config.json"), /Access denied/);
+		assert.throws(() => resolveSourcePath("~/.config/csu-canvas/chrome-profile/Cookies"), /Access denied/);
 	});
 
 	it("Windows drive/UNC namespaces and credential/dotenv streams cannot bypass matching", { skip: process.platform !== "win32" }, () => {

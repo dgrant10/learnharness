@@ -223,6 +223,8 @@ describe("sensitive locations under home are off-limits", () => {
 		assert.equal(isSensitivePath(path.join(home, ".claude", "projects", "x.jsonl"), home), true);
 		assert.equal(isSensitivePath(path.join(home, ".SSH", "id_rsa"), home), true);
 		assert.equal(isSensitivePath(path.join(home, ".config", "gcloud", "credentials.db"), home), true);
+		assert.equal(isSensitivePath(path.join(home, ".config", "csu-canvas", "config.json"), home), true);
+		assert.equal(isSensitivePath(path.join(home, ".config", "csu-canvas", "chrome-profile", "Cookies"), home), true);
 		assert.equal(isSensitivePath(path.join(home, "Library", "Keychains", "login.keychain-db"), home), true);
 		assert.equal(isSensitivePath(path.join(home, "work", ".env"), home), true);
 		assert.equal(isSensitivePath(path.join(os.tmpdir(), "elsewhere", ".env.production"), home), true);
@@ -270,6 +272,92 @@ describe("sensitive locations under home are off-limits", () => {
 			await assert.rejects(findTool.execute!("c", { path: ".claude/projects", pattern: "*.jsonl" }), denied);
 			await assert.rejects(grepTool.execute!("c", { path: "~/.ssh", pattern: "KEY" }), denied);
 			assert.match(await runText(readTool, { path: "~/.claudette/ok.md" }), /lookalike/);
+		});
+	});
+});
+
+describe("quarantined answer keys (_answer-keys) are off-limits", () => {
+	/** Synthetic Canvas archive: a study file, a quarantined key, symlinks
+	 *  into the quarantine, and a lookalike folder name that stays readable. */
+	async function withArchive(fn: (home: string) => Promise<void>): Promise<void> {
+		const home = await setup();
+		const exam = path.join(home, "Archive", "Courses", "CS 101", "_exams", "midterm-1");
+		await fs.mkdir(path.join(exam, "_answer-keys"), { recursive: true });
+		await fs.writeFile(path.join(exam, "_answer-keys", "Midterm Key.md"), "eigenvector answer: 42\n");
+		await fs.writeFile(path.join(exam, "EXAM_BRIEF.md"), "eigenvector study brief\n");
+		await fs.mkdir(path.join(exam, "_answer-keys-notes"), { recursive: true });
+		await fs.writeFile(path.join(exam, "_answer-keys-notes", "ok.md"), "eigenvector lookalike\n");
+		await fs.symlink(path.join(exam, "_answer-keys"), path.join(home, "notes", "shortcut"), process.platform === "win32" ? "junction" : "dir");
+		await fs.symlink(path.join(exam, "_answer-keys", "Midterm Key.md"), path.join(home, "notes", "key-link.md"));
+		const originalHome = process.env.HOME;
+		const originalUserProfile = process.env.USERPROFILE;
+		try {
+			process.env.HOME = home;
+			process.env.USERPROFILE = home;
+			await fn(home);
+		} finally {
+			if (originalHome === undefined) delete process.env.HOME;
+			else process.env.HOME = originalHome;
+			if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+			else process.env.USERPROFILE = originalUserProfile;
+			await fs.rm(home, { recursive: true, force: true });
+		}
+	}
+	const denied = /Access denied: .* is a quarantined answer key, kept for a later mock exam/;
+	const examRel = "Archive/Courses/CS 101/_exams/midterm-1";
+
+	it("isSensitivePath matches the segment in any case, not lookalikes", () => {
+		const home = path.join(os.tmpdir(), "h");
+		assert.equal(isSensitivePath(path.join(home, "a", "_answer-keys"), home), true);
+		assert.equal(isSensitivePath(path.join(home, "a", "_Answer-Keys", "k.pdf"), home), true);
+		assert.equal(isSensitivePath(`${home}/a/_answer-keys/sub/../k.pdf`, home), true);
+		assert.equal(isSensitivePath(path.join(os.tmpdir(), "elsewhere", "_answer-keys", "k.md"), home), true);
+		assert.equal(isSensitivePath(path.join(home, "a", "_answer-keys-notes", "k.md"), home), false);
+		assert.equal(isSensitivePath(path.join(home, "a", "answer-keys", "k.md"), home), false);
+		assert.equal(isSensitivePath(path.join(home, "a", "_answer-key\u017f", "k.md"), home), true, "NFKC folds long s");
+	});
+
+	it("read refuses direct, relative-segment, and symlinked paths", async () => {
+		await withArchive(async (home) => {
+			await assert.rejects(readTool.execute!("c", { path: `~/${examRel}/_answer-keys/Midterm Key.md` }), denied);
+			await assert.rejects(readTool.execute!("c", { path: `${home}/${examRel}/_answer-keys/../_answer-keys/Midterm Key.md` }), denied);
+			await assert.rejects(readTool.execute!("c", { path: `${examRel}/_answer-keys-notes/../_answer-keys/Midterm Key.md` }), denied);
+			await assert.rejects(readTool.execute!("c", { path: "~/notes/shortcut/Midterm Key.md" }), denied);
+			await assert.rejects(readTool.execute!("c", { path: "~/notes/key-link.md" }), denied);
+			assert.match(await runText(readTool, { path: `~/${examRel}/EXAM_BRIEF.md` }), /study brief/);
+			assert.match(await runText(readTool, { path: `~/${examRel}/_answer-keys-notes/ok.md` }), /lookalike/);
+		});
+	});
+
+	it("ls refuses the quarantine folder and symlinks into it", async () => {
+		await withArchive(async () => {
+			await assert.rejects(lsTool.execute!("c", { path: `~/${examRel}/_answer-keys` }), denied);
+			await assert.rejects(lsTool.execute!("c", { path: `~/${examRel}/EXAM_BRIEF.md/../_answer-keys` }), denied);
+			await assert.rejects(lsTool.execute!("c", { path: "~/notes/shortcut" }), denied);
+			assert.match(await runText(lsTool, { path: `~/${examRel}` }), /EXAM_BRIEF\.md/);
+		});
+	});
+
+	it("find skips the quarantine on walks and refuses it as a root", async () => {
+		await withArchive(async () => {
+			const found = await runText(findTool, { pattern: "*.md" });
+			assert.match(found, /EXAM_BRIEF\.md/);
+			assert.match(found, /_answer-keys-notes\/ok\.md/);
+			assert.doesNotMatch(found, /Midterm Key/);
+			assert.doesNotMatch(found, /key-link/);
+			await assert.rejects(findTool.execute!("c", { path: `${examRel}/_answer-keys`, pattern: "*" }), denied);
+			await assert.rejects(findTool.execute!("c", { path: "notes/shortcut", pattern: "*" }), denied);
+		});
+	});
+
+	it("grep never matches quarantined content and refuses it as a root", async () => {
+		await withArchive(async () => {
+			assert.equal(await runText(grepTool, { pattern: "answer: 42" }), "No matches found");
+			const ordinary = await runText(grepTool, { pattern: "eigenvector" });
+			assert.match(ordinary, /EXAM_BRIEF\.md:1:/);
+			assert.doesNotMatch(ordinary, /Midterm Key|answer: 42/);
+			await assert.rejects(grepTool.execute!("c", { path: `~/${examRel}/_answer-keys`, pattern: "answer" }), denied);
+			await assert.rejects(grepTool.execute!("c", { path: "~/notes/key-link.md", pattern: "answer" }), denied);
 		});
 	});
 });

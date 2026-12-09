@@ -3,14 +3,13 @@
  * synthetic credentials in a fresh profile. No OAuth, provider traffic or real
  * auth/data. The dev reload changes only a source mtime, restoring it afterward.
  * This is a test, not an alternative app launcher. */
+import { startOwnedNextSmoke } from "./lib/owned-smoke-lifetime.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
-import { createServer } from "node:net";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
@@ -53,21 +52,14 @@ function timeout(promise, milliseconds, message) {
 	let timer;
 	return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); })]).finally(() => clearTimeout(timer));
 }
-async function freePort() {
-	const socket = createServer();
-	await new Promise((resolve, reject) => { socket.once("error", reject); socket.listen(0, "127.0.0.1", resolve); });
-	const { port } = socket.address(); await new Promise((resolve) => socket.close(resolve)); return port;
-}
 async function run(mode) {
 	await fs.writeFile(path.join(profile, "chatgpt-credentials.json"), JSON.stringify(saved), { mode: 0o600 });
 	for (const id of ["github-copilot", "xai"]) await fs.writeFile(path.join(profile, `${id}-credentials.json`), JSON.stringify({
 		version: 1, allowBackgroundUse: true, connectionId: "00000000-0000-4000-8000-000000000001",
 		credential: { type: "oauth", access: id === "xai" ? "fixture-xai-access" : "tid=fixture;proxy-ep=proxy.individual.githubcopilot.com;", refresh: "fixture-refresh", expires: Date.now() + 3600000, ...(id === "github-copilot" ? { availableModelIds: [copilot.id] } : {}) },
 	}), { mode: 0o600 });
-	const port = await freePort(), origin = `http://localhost:${port}`;
-	let logs = "", exited = false;
-	const child = spawn(process.execPath, [path.join(ROOT, "node_modules/next/dist/bin/next"), mode, "-p", String(port)], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
-	const exit = new Promise((resolve) => child.once("exit", () => { exited = true; resolve(); }));
+	let logs = "";
+	const { child, origin, stop } = await startOwnedNextSmoke({ profile, cwd: ROOT, env, mode });
 	try {
 		await timeout(new Promise((resolve, reject) => {
 			const receive = (data) => { logs = (logs + data).slice(-16000); if (logs.includes("Ready in")) resolve(); };
@@ -115,11 +107,7 @@ async function run(mode) {
 		assert.equal((await (await request("/api/models")).json()).providers.find((provider) => provider.id === "chatgpt").keyPresent, false);
 		console.log(`[smoke-web-subscriptions] ${mode}: cold catalogs, safe status, cross-route SSE/consent/disconnect, opaque redirect/replay, CSRF${mode === "dev" ? ", owner retained across source reload" : ""} passed`);
 	} catch (error) { console.error(logs); throw error; }
-	finally {
-		if (!exited) child.kill("SIGTERM");
-		try { await timeout(exit, 5000, "Next shutdown timeout."); }
-		catch { child.kill("SIGKILL"); await exit; }
-	}
+	finally { await stop(); }
 }
 try { await run("start"); await run("dev"); }
 finally { await fs.rm(profile, { recursive: true, force: true }); }

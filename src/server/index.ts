@@ -72,3 +72,7 @@ export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export { serverNow } from "./clock.ts";
 export { studyGoalsService, studyGoalsErrorResponse, StudyGoalsError, STUDY_IMPORT_MAX_BYTES, type TodayView, type LaunchResult, type IntakeResult } from "./study-goals.ts";
+
+export { assertSettingsWritable } from "../store/settings.ts";
+export { StoredDataCorruptError } from "../store/stored-data.ts";
+export { listDamagedStores } from "./store-damage.ts";

@@ -28,7 +28,7 @@ const { GET } = await import("../app/api/settings/route.ts");
 const { PUT } = await import("../app/api/settings/[section]/route.ts");
 const stored = async (value: unknown) => fs.writeFile(SETTINGS_FILE, JSON.stringify(value));
 const put = (section: string, value: unknown) => PUT(new Request(`http://localhost/api/settings/${section}`, { method: "PUT", body: JSON.stringify(value), headers: { "Content-Type": "application/json" } }), { params: Promise.resolve({ section }) });
-beforeEach(async () => { await fs.rm(SETTINGS_FILE, { recursive: true, force: true }); setFileAccessPolicy(fileAccessPolicy); });
+beforeEach(async () => { await fs.rm(data, { recursive: true, force: true }); await fs.mkdir(data); setFileAccessPolicy(fileAccessPolicy); });
 after(async () => {
 	setFileAccessPolicy(() => ({ restricted: false, folders: [] }));
 	for (const [key, value] of Object.entries(prior)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
@@ -71,7 +71,7 @@ describe("strict persisted file-access policy", () => {
 		await fs.writeFile(SETTINGS_FILE, '{"SYNTHETIC_PRIVATE_PAYLOAD":');
 		const response = await GET();
 		const body = await response.json();
-		assert.equal(body.settings, null);
+		assert.deepEqual(body.settings.agent.fileAccess, { restricted: true, folders: [] });
 		assert.match(body.fileAccessError, blocked);
 		assert.ok(!JSON.stringify(body).includes("SYNTHETIC_PRIVATE_PAYLOAD"));
 	});
@@ -126,24 +126,14 @@ describe("settings HTTP and safe repair", () => {
 		assert.deepEqual(readSettings()?.agent?.fileAccess, { restricted: true, folders: [] });
 		assert.deepEqual(readSettings()?.agent?.tools, { pdf: false });
 		assert.throws(() => resolveSourcePath(path.join(a, "notes.md")), /allowed folders/);
-		await fs.writeFile(SETTINGS_FILE, "broken JSON");
-		const response = await put("appearance", { theme: "catppuccin-mocha" });
-		assert.equal(response.status, 200);
-		assert.deepEqual((await response.json()).settings.agent.fileAccess, { restricted: true, folders: [] });
-		assert.equal(fileAccessConfigurationError(), null);
-		assert.throws(() => resolveSourcePath(path.join(a, "notes.md")), /allowed folders/);
 	});
-	it("an explicit valid File access edit repairs corrupt settings and clears the UI diagnostic", async () => {
+	it("rejects settings edits when the damaged file has no backup", async () => {
 		await fs.writeFile(SETTINGS_FILE, "broken JSON");
 		assert.match((await (await GET()).json()).fileAccessError, blocked);
 		const response = await put("agent", { fileAccess: { restricted: true, folders: [a] } });
-		assert.equal(response.status, 200);
-		assert.equal((await response.json()).fileAccessError, undefined);
-		assert.equal((await (await GET()).json()).fileAccessError, undefined);
-		assert.equal(resolveSourcePath("Study/notes.md"), path.join(a, "notes.md"));
-		assert.throws(() => resolveSourcePath(path.join(b, "notes.md")), /allowed folders/);
-		await fs.writeFile(SETTINGS_FILE, "broken JSON again");
-		writeSettings({ version: 1, agent: { fileAccess: { restricted: false, folders: [a] } } });
-		assert.equal(resolveSourcePath(path.join(b, "notes.md")), path.join(b, "notes.md"));
+		assert.equal(response.status, 409);
+		assert.match((await response.json()).error, /settings.json has no usable backup/);
+		assert.throws(() => writeSettings({ version: 1 }), /no usable backup/);
+		assert.throws(() => resolveSourcePath(path.join(a, "notes.md")), blocked);
 	});
 });

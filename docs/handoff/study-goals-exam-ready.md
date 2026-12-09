@@ -11,3 +11,14 @@ This branch starts from fork main after PR #3 was squash-merged. It targets the 
 ## Checks
 
 The 66 Study Goals tests pass with a fake provider and isolated data. Coverage includes the daylight-saving cutoff, the two-day re-check, answer-based charging, abandonment, rehearsal resume and submission, and removal of excluded source quotes. The browser run uses an isolated profile and a loopback-only synthetic provider.
+
+The browser run used a production build, a temporary `LH_DATA_DIR`, its own port and a loopback-only synthetic provider. It verified that opening Practice used zero minutes, answering charged 10 minutes, Next block opened a fresh chat with both navigation buttons, and Back to Today released the unanswered block. It also verified that all 28 rehearsal items hid verdicts before submission, the score appeared beside the 80% target after submission, and an excluded upload could be included from its source row.
+
+### Browser screenshots
+
+- [Initial queue and exam format](study-goals-exam-ready/today.png)
+- [Practice chat opened by Next block](study-goals-exam-ready/practice.png)
+- [Five-minute practice re-check](study-goals-exam-ready/recheck.png)
+- [Rehearsal before submission](study-goals-exam-ready/rehearsal-before-submit.png)
+- [Rehearsal score and verdicts](study-goals-exam-ready/rehearsal-score.png)
+- [Excluded upload with Include action](study-goals-exam-ready/source-exclusion.png)

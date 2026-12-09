@@ -568,7 +568,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		},
 
 		studyChat(chatId: string): boolean {
-			return store.linkedChatIds().has(chatId) && store.read().activities.some((a) => a.chatId === chatId);
+			return store.read().activities.some((a) => a.chatId === chatId);
 		},
 
 		leaveChat(chatId: string, next: boolean, now: number, tz: string): LaunchResult | null {

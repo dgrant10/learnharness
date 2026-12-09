@@ -52,9 +52,11 @@ export interface StudyGoalsStore {
 	linkedChatIds(): ReadonlySet<string>;
 }
 
-/** Per-directory linked-chat index shared by every store instance in the
- *  process (one writer process; writes invalidate it). */
-const linkedIndex = new Map<string, ReadonlySet<string>>();
+/** A Next page and a route handler can load separate copies of this module.
+ *  Share invalidation across both bundles in the single writer process. */
+const linkedIndexKey = Symbol.for("learnharness.study-goals.linked-chats");
+const shared = globalThis as typeof globalThis & { [linkedIndexKey]?: Map<string, ReadonlySet<string>> };
+const linkedIndex = shared[linkedIndexKey] ??= new Map<string, ReadonlySet<string>>();
 
 /** SHA-256 of empty input: what early builds stored for every PDF (bytes were hashed after conversion detached them). */
 const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";

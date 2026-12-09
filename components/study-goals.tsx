@@ -456,7 +456,7 @@ function GoalForm({ ariaLabel, testId, heading, intro, initial, dateEvidence, no
 				</ul>
 				<Button variant="ghost" size="sm" className="mt-1" onClick={() => setSkills([...skills, { name: "", weight: 0, partLabels: [], evidence: [] }])}><PlusIcon className="size-3.5" /> Add skill</Button>
 				{offTotal && (
-					<div role="alert" className="mt-2 rounded-md border border-amber-500/50 px-3 py-2 text-sm" data-testid="study-weights-warning">
+					<div role="alert" className="mt-2 rounded-md border border-warning/50 px-3 py-2 text-sm" data-testid="study-weights-warning">
 						<p>Weights total {Math.round(totalWeight * 10) / 10}%, not 100%. Fix them, rescale, or keep them as they are.</p>
 						<div className="mt-1 flex gap-2">
 							<Button size="sm" variant="outline" disabled={totalWeight <= 0} onClick={rescale} data-testid="study-weights-rescale">Rescale to 100%</Button>

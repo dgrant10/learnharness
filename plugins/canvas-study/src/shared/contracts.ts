@@ -66,6 +66,8 @@ export interface SyncExamResult {
   filesDownloaded: number;
   filesSkipped: number;
   filesConverted: number;
+  /** Solutions/answer keys withheld from study agents (see exam-manifest.json `answerKey: true`). */
+  answerKeysQuarantined?: number;
   filePaths: Array<{
     path: string;
     convertedPath?: string;

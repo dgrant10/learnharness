@@ -34,6 +34,7 @@ const AGENT_INSTRUCTIONS = [
   "2. Call `canvas_sync_exam` to resolve the exam's scope, download/convert scoped study materials, and generate `EXAM_BRIEF.md`.",
   "3. Read the generated `EXAM_BRIEF.md` and the synced `.md` (including `.pptx.md`, `.docx.md`, `.csv.md`) or `.pdf` files directly before teaching, probing, or generating practice questions.",
   "4. If Canvas authentication is missing or expired, tell the learner to sign in via the Canvas Study panel (Chrome Login or Paste Cookie / cURL).",
+  "Solutions and answer keys are quarantined under `_answer-keys/` for a later timed mock exam and are deliberately unreadable to you. Do not try to open them, look for copies, or ask the learner to paste them; teach and quiz from the study materials instead.",
 ].join("\n");
 
 function parseStoredSettings(raw: unknown): CanvasStudySettings {
@@ -154,6 +155,9 @@ function formatSyncSummaryText(result: SyncExamResult): string {
     `- Matched Modules: ${result.matchedModules.length}`,
     `- Files: ${essential.length} essential, ${helpful.length} helpful (${result.filesDownloaded} downloaded, ${result.filesSkipped} skipped, ${result.filesConverted} converted to .md)`,
   ];
+  if (result.answerKeysQuarantined) {
+    lines.push(`- Answer keys withheld: ${result.answerKeysQuarantined} (quarantined for mock-exam grading; not readable)`);
+  }
   if (result.uncertainties.length > 0) {
     lines.push(`- Uncertainties (${result.uncertainties.length}): ${result.uncertainties.join(" | ")}`);
   }

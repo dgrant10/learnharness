@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CourseSummary, ExamSummary, SyncExamResult } from "../shared/contracts.ts";
 import { CanvasAuthExpiredError, CanvasClient, expandHome, sanitizeName } from "./client.ts";
+import { ANSWER_KEY_DIR_NAME, answerKeyMatch } from "./answer-keys.ts";
 import { generateCompanionMarkdown } from "./converters.ts";
 import {
   detectCourseExams,
@@ -44,6 +45,8 @@ interface ScopedFileRecord {
   localPath: string | null;
   companionMarkdownPath: string | null;
   downloadStatus: string;
+  /** True when quarantined under `_answer-keys/`: withheld from study agents and EXAM_BRIEF.md file lists. */
+  answerKey: boolean;
 }
 
 function readJsonIfExists<T>(filePath: string, fallback: T): T {
@@ -253,6 +256,20 @@ function writePageMarkdown(pagesDir: string, fullPage: CanvasPage): string | nul
   const outPath = path.join(pagesDir, `${pageTitle}.md`);
   fs.writeFileSync(outPath, mdContent, "utf8");
   return outPath;
+}
+
+function pageKey(p: CanvasPage): string {
+  return p.url || p.title || "";
+}
+
+/** Move a file left in a study folder by an earlier (pre-quarantine) sync into the quarantine. */
+function moveIntoQuarantine(from: string, to: string): void {
+  for (const [src, dest] of [[from, to], [`${from}.md`, `${to}.md`]] as const) {
+    if (!fs.existsSync(src)) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (fs.existsSync(dest)) fs.rmSync(src, { force: true });
+    else fs.renameSync(src, dest);
+  }
 }
 
 async function resolveCourseReferencesAndFiles(
@@ -534,10 +551,15 @@ function formatExamBriefMarkdown(params: {
   resolution: ExamScopeResolution;
   fileRecords: ScopedFileRecord[];
   pagePaths: Map<string, string>;
+  answerKeyPageIds: Set<string>;
   mode: string;
   generatedAt: string;
 }): string {
-  const { course, courseDir, resolution, fileRecords, pagePaths, mode, generatedAt } = params;
+  const { course, courseDir, resolution, pagePaths, answerKeyPageIds, mode, generatedAt } = params;
+  const fileRecords = params.fileRecords.filter((f) => !f.answerKey);
+  const quarantinedFiles = params.fileRecords.filter((f) => f.answerKey);
+  const studyPages = resolution.pages.filter((p) => !answerKeyPageIds.has(pageKey(p)));
+  const quarantinedPages = resolution.pages.filter((p) => answerKeyPageIds.has(pageKey(p)));
   const {
     exam,
     dateWindow,
@@ -641,10 +663,10 @@ function formatExamBriefMarkdown(params: {
     }
   }
 
-  if (resolution.pages.length > 0) {
-    lines.push("", `## Scoped Wiki Pages (${resolution.pages.length})`, "");
-    for (const p of resolution.pages) {
-      const savedPath = pagePaths.get(p.url || p.title || "");
+  if (studyPages.length > 0) {
+    lines.push("", `## Scoped Wiki Pages (${studyPages.length})`, "");
+    for (const p of studyPages) {
+      const savedPath = pagePaths.get(pageKey(p));
       const pathStr = savedPath ? `\`${path.relative(courseDir, savedPath)}\`` : p.url || "";
       lines.push(`- **${p.title || p.url}** ${pathStr ? `(${pathStr})` : ""} — ${p.reason}`);
     }
@@ -658,6 +680,21 @@ function formatExamBriefMarkdown(params: {
     for (const q of quizzes) {
       lines.push(`- **[Quiz]** ${q.title} (Due: ${q.due_at || "N/A"}, Points: ${q.points_possible ?? "N/A"}) — ${q.reason}`);
     }
+  }
+
+  const quarantinedNames = [
+    ...quarantinedFiles.map((f) => f.name),
+    ...quarantinedPages.map((p) => `${p.title || p.url} (wiki page)`),
+  ];
+  if (quarantinedNames.length > 0) {
+    lines.push(
+      "",
+      `## Withheld Answer Keys (${quarantinedNames.length})`,
+      "",
+      "_These look like solutions or answer keys, so they are kept out of study materials and are not readable by tutoring agents. Names only, so the owner can spot false positives._",
+      "",
+    );
+    for (const name of quarantinedNames) lines.push(`- ${name}`);
   }
 
   lines.push("", `## Exclusions (${exclusions.length})`, "");
@@ -935,16 +972,45 @@ export async function syncExamBundle(
     resolution.uncertainties.unshift(...extraUncertainties);
   }
 
+  const folderMap = buildFolderMap(courseBundle.folders);
+  const examDir = path.join(courseDir, "_exams", resolution.exam.slug);
+  const quarantineDir = path.join(examDir, ANSWER_KEY_DIR_NAME);
   const pagesDir = path.join(courseDir, "Pages");
   const pagePaths = new Map<string, string>();
+  const answerKeyPageIds = new Set<string>();
   for (const p of resolution.pages) {
+    const isKey = answerKeyMatch({ title: p.title || p.url }) !== null;
+    if (isKey) {
+      answerKeyPageIds.add(pageKey(p));
+      const stale = path.join(pagesDir, `${sanitizeName(p.title || p.url || "page")}.md`);
+      if (fs.existsSync(stale)) fs.rmSync(stale, { force: true });
+    }
     if (typeof p.body === "string") {
-      const outPath = writePageMarkdown(pagesDir, p);
-      if (outPath) pagePaths.set(p.url || p.title || "", outPath);
+      const outPath = writePageMarkdown(isKey ? path.join(quarantineDir, "Pages") : pagesDir, p);
+      if (outPath) pagePaths.set(pageKey(p), outPath);
     }
   }
 
-  const folderMap = buildFolderMap(courseBundle.folders);
+  /** Study files live under Files/; answer keys under the exam's quarantine folder. */
+  const localPathFor = (fileObj: (typeof resolution.files)[number]) => {
+    const folderRel =
+      fileObj.folderPath !== undefined
+        ? fileObj.folderPath
+        : (fileObj.folder_id ? folderMap.get(fileObj.folder_id) : undefined) ?? "";
+    const sanitizedFolder = folderRel
+      ? folderRel
+          .split("/")
+          .filter(Boolean)
+          .map((seg) => sanitizeName(seg))
+          .join("/")
+      : "";
+    const fileName = sanitizeName(fileObj.display_name || fileObj.filename || `file-${fileObj.id}`);
+    const answerKey = answerKeyMatch({ ...fileObj, folderPath: folderRel }) !== null;
+    const studyPath = path.join(courseDir, "Files", sanitizedFolder, fileName);
+    const destPath = answerKey ? path.join(quarantineDir, "Files", sanitizedFolder, fileName) : studyPath;
+    return { sanitizedFolder, fileName, answerKey, studyPath, destPath };
+  };
+
   const fileResults = new Map<number, { status: string; destPath: string }>();
   let filesDownloaded = 0;
   let filesSkipped = 0;
@@ -956,19 +1022,8 @@ export async function syncExamBundle(
 
     await runConcurrent(resolution.files, 6, async (fileObj) => {
       signal?.throwIfAborted();
-      const folderRel =
-        fileObj.folderPath !== undefined
-          ? fileObj.folderPath
-          : (fileObj.folder_id ? folderMap.get(fileObj.folder_id) : undefined) ?? "";
-      const sanitizedFolder = folderRel
-        ? folderRel
-            .split("/")
-            .filter(Boolean)
-            .map((seg) => sanitizeName(seg))
-            .join("/")
-        : "";
-      const fileName = sanitizeName(fileObj.display_name || fileObj.filename || `file-${fileObj.id}`);
-      const destPath = path.join(courseDir, "Files", sanitizedFolder, fileName);
+      const { answerKey, studyPath, destPath } = localPathFor(fileObj);
+      if (answerKey) moveIntoQuarantine(studyPath, destPath);
       const cacheKey = path.relative(courseDir, destPath);
       const cachedEntry = cache[cacheKey];
       const downloadUrl =
@@ -1010,19 +1065,8 @@ export async function syncExamBundle(
 
   let filesConverted = 0;
   const fileRecords: ScopedFileRecord[] = resolution.files.map((fileObj) => {
-    const folderRel =
-      fileObj.folderPath !== undefined
-        ? fileObj.folderPath
-        : (fileObj.folder_id ? folderMap.get(fileObj.folder_id) : undefined) ?? "";
-    const sanitizedFolder = folderRel
-      ? folderRel
-          .split("/")
-          .filter(Boolean)
-          .map((seg) => sanitizeName(seg))
-          .join("/")
-      : "";
-    const fileName = sanitizeName(fileObj.display_name || fileObj.filename || `file-${fileObj.id}`);
-    const expectedLocalPath = path.join(courseDir, "Files", sanitizedFolder, fileName);
+    const { sanitizedFolder, fileName, answerKey, studyPath, destPath: expectedLocalPath } = localPathFor(fileObj);
+    if (answerKey) moveIntoQuarantine(studyPath, expectedLocalPath);
     const dlInfo = fileResults.get(fileObj.id);
     const existsOnDisk = fs.existsSync(expectedLocalPath);
     const localPath =
@@ -1064,12 +1108,13 @@ export async function syncExamBundle(
       localPath,
       companionMarkdownPath,
       downloadStatus,
+      answerKey,
     };
   });
+  const answerKeysQuarantined = fileRecords.filter((f) => f.answerKey).length + answerKeyPageIds.size;
 
   const generatedAt = new Date().toISOString();
   const mode = offlineUsed ? (offline ? "offline" : "offline-fallback") : "live";
-  const examDir = path.join(courseDir, "_exams", resolution.exam.slug);
   fs.mkdirSync(examDir, { recursive: true });
   const manifestPath = path.join(examDir, "exam-manifest.json");
   const briefPath = path.join(examDir, "EXAM_BRIEF.md");
@@ -1125,8 +1170,9 @@ export async function syncExamBundle(
       url: p.url || null,
       title: p.title || p.url || null,
       updatedAt: p.updated_at ?? null,
-      localPath: pagePaths.get(p.url || p.title || "") ?? null,
+      localPath: pagePaths.get(pageKey(p)) ?? null,
       reason: p.reason,
+      answerKey: answerKeyPageIds.has(pageKey(p)),
     })),
     files: fileRecords,
     exclusions: resolution.exclusions,
@@ -1141,6 +1187,7 @@ export async function syncExamBundle(
       filesDownloaded,
       filesSkipped,
       filesConverted,
+      answerKeysQuarantined,
       exclusions: resolution.exclusions.length,
       uncertainties: resolution.uncertainties.length,
     },
@@ -1153,6 +1200,7 @@ export async function syncExamBundle(
     resolution,
     fileRecords,
     pagePaths,
+    answerKeyPageIds,
     mode,
     generatedAt,
   });
@@ -1182,7 +1230,8 @@ export async function syncExamBundle(
     filesDownloaded,
     filesSkipped,
     filesConverted,
-    filePaths: fileRecords.map((f) => ({
+    answerKeysQuarantined,
+    filePaths: fileRecords.filter((f) => !f.answerKey).map((f) => ({
       path: f.localPath ?? path.join(courseDir, "Files", f.folderPath, sanitizeName(f.name)),
       ...(f.companionMarkdownPath ? { convertedPath: f.companionMarkdownPath } : {}),
       tier: f.rank,

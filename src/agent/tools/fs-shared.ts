@@ -84,6 +84,22 @@ const SENSITIVE_HOME_PATHS = [
 	"AppData/Roaming/Mozilla",
 ];
 
+/**
+ * Directory name the Canvas Study plugin uses to quarantine synced answer
+ * keys and solutions. Any path with a segment of exactly this name (any case)
+ * is refused for explicit paths and skipped by walks, so tutoring agents
+ * cannot read graded answers while a later mock-exam grader still can. The
+ * runtime guard checks both the resolved and the real path, which covers
+ * relative segments and symlinks into or out of the folder.
+ */
+export const ANSWER_KEY_DIR_NAME = "_answer-keys";
+
+function hasAnswerKeySegment(file: string): boolean {
+	// Windows ignores trailing dots/spaces in a name, so "_answer-keys." is the same folder.
+	const trim = process.platform === "win32" ? (s: string) => s.replace(/[. ]+$/, "") : (s: string) => s;
+	return file.split(/[\\/]+/).some((segment) => trim(segment).toLowerCase() === ANSWER_KEY_DIR_NAME);
+}
+
 /** Templates are deliberately included: their names do not guarantee safe contents. */
 const ENV_FILE = /^\.env(\..*)?$/i;
 const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json"];
@@ -109,7 +125,7 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
  *  Only credentials are app-private denials: learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
-	return ENV_FILE.test(path.basename(file)) ||
+	return ENV_FILE.test(path.basename(file)) || hasAnswerKeySegment(file) ||
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile)));

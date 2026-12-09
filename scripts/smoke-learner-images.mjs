@@ -2,17 +2,15 @@
  * No inference, private files or ambient credentials; fresh HOME/data/browser profile.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import puppeteer from "puppeteer-core";
-import { boundedSmokeOperation, stopOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
+import { boundedSmokeOperation, startOwnedNextSmoke } from "./lib/owned-smoke-lifetime.mjs";
 
 // This developer smoke needs detached POSIX groups to own descendant cleanup.
 if (process.platform === "win32") throw new Error("Learner-image UI smoke requires POSIX owned process groups");
@@ -66,11 +64,8 @@ for (const [name, width, height] of [["portrait", 600, 1600], ["landscape", 1600
 messages.push(assistant("finished", [{ type: "text", text: "The annotated image and ordinary figure are already displayed." }]));
 const chatId = "chat_synthetic_images";
 fs.writeFileSync(path.join(data, "chats", `${chatId}.json`), JSON.stringify({ id: chatId, title: "Synthetic learner images", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), messages, imageSnapshots }));
-const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
-const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
-const origin = `http://127.0.0.1:${port}`;
 const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: path.join(home, "auth.json"), NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+const { child: server, origin, stop } = await startOwnedNextSmoke({ profile: home, cwd: root, env, mode: "dev" });
 let logs = "";
 server.stdout.on("data", chunk => { logs += chunk; }); server.stderr.on("data", chunk => { logs += chunk; });
 let browser;
@@ -197,7 +192,7 @@ try {
 	// browser diagnostics/close, and waits for the GROUP, not the CLI's exit.
 	const browserProcess = browser?.process();
 	const cleanup = await Promise.allSettled([
-		stopOwnedSmokeServer(server),
+		stop(),
 		(async () => {
 			const closed = await boundedSmokeOperation(async () => { await browser?.close(); return true; }, 3000, false);
 			if (!closed && browserProcess && browserProcess.exitCode === null && browserProcess.signalCode === null) {

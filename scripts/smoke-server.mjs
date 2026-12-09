@@ -24,7 +24,7 @@
  * leaked server holds its port against the next run (learned the hard
  * way, same day).
  */
-import { spawn } from "node:child_process";
+import { startOwnedSmokeServer } from "./lib/owned-smoke-lifetime.mjs";
 import { probeEnv, verifyDemoRuntime } from "./smoke-demo-runtime.mjs";
 import { verifyProviderRuntime } from "./smoke-provider-runtime.mjs";
 import { createPluginSmokeFixture, verifyPluginServer } from "./smoke-plugin-runtime.mjs";
@@ -33,7 +33,6 @@ import { verifyCompressionRuntime } from "./smoke-compression-runtime.mjs";
 import { createRequire } from "node:module";
 import * as fs from "node:fs";
 import * as http from "node:http";
-import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -55,17 +54,6 @@ if (!fs.existsSync(path.join(SOURCE_STANDALONE, "server.js"))) {
 	process.exit(1);
 }
 
-/** A free TCP port (listen(0) → the kernel assigns one) — mirrors main.cjs. */
-function freePort() {
-	return new Promise((resolve, reject) => {
-		const srv = net.createServer();
-		srv.listen(0, "127.0.0.1", () => {
-			const { port } = srv.address();
-			srv.close(() => resolve(port));
-		});
-		srv.on("error", reject);
-	});
-}
 
 /** One GET; resolves the status code (0 = connection refused/failed). */
 function get(url) {
@@ -100,8 +88,6 @@ async function main() {
 	verifyProviderRuntime(standalone, RUNTIME);
 	// A plain GET without Accept-Encoding never exercises gzip backpressure.
 	verifyCompressionRuntime(standalone, RUNTIME);
-	const port = await freePort();
-	const url = `http://127.0.0.1:${port}`;
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-smoke-"));
 	const dataDir = path.join(home, "data");
 	const authFile = path.join(home, "auth.json");
@@ -135,18 +121,16 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 	};
 
 	console.log(`[smoke-server] runtime: ${ELECTRON_MODE ? "Electron bundled Node" : "host Node"}`);
-	const child = spawn(RUNTIME, [...imports, server], {
+	const { child, origin: url, stop } = await startOwnedSmokeServer({
+		profile: home, runtime: RUNTIME, args: () => [...imports, server],
 		cwd: standalone,
 		env: {
 			...probeEnv(process.env, home),
 			...(ELECTRON_MODE ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
 			NODE_ENV: "production",
-			PORT: String(port),
-			HOSTNAME: "127.0.0.1",
 			LH_DATA_DIR: dataDir,
 			LH_AUTH_FILE: authFile,
 		},
-		stdio: ["ignore", "pipe", "pipe"],
 	});
 	let exited = false;
 	child.stdout.on("data", keep);
@@ -154,24 +138,6 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 	child.on("exit", () => {
 		exited = true;
 	});
-
-	const kill = () =>
-		new Promise((resolve) => {
-			if (exited) return resolve();
-			const done = () => resolve();
-			child.once("exit", done);
-			child.kill("SIGTERM");
-			setTimeout(() => {
-				if (!exited) {
-					try {
-						child.kill("SIGKILL");
-					} catch {
-						/* already gone */
-					}
-				}
-				done();
-			}, 3000);
-		});
 
 	let failed = null;
 	try {
@@ -204,7 +170,7 @@ registerHooks({resolve(specifier,context,next){ const result=next(specifier,cont
 	} catch (err) {
 		failed = err;
 	} finally {
-		await kill();
+		await stop();
 		try {
 			fs.rmSync(home, { recursive: true, force: true });
 		} catch {

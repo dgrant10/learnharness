@@ -3,11 +3,11 @@
  * App/profile/auth/OS-backed fixture files are temporary; only this script's
  * processes are stopped. Browser requests outside the owned origin are blocked.
  */
+import { freeSmokePort, startOwnedNextSmoke } from "./lib/owned-smoke-lifetime.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
-import net from "node:net";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -31,20 +31,13 @@ let serverLogs = "";
 let electronLogs = "";
 let page;
 let origin;
+let ownedServer;
 let shuttingDown = false;
 const fixtureCatalog = (() => {
 	const model = { id: "synthetic", name: "Synthetic (no calls)", provider: "fixture", input: ["text"], reasoning: false, supportedLevels: ["off"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 8192, maxTokens: 1024 };
 	const slot = { model: { provider: model.provider, id: model.id }, thinkingLevel: "off" };
 	return { models: [model], providers: [{ id: "fixture", label: "Fixture", keyPresent: true }], defaults: null, slots: { strong: slot, cheap: slot, vision: slot }, rolePins: {} };
 })();
-async function freePort() {
-	const listener = net.createServer();
-	listener.listen(0, "127.0.0.1");
-	await once(listener, "listening");
-	const port = listener.address().port;
-	await new Promise(resolve => listener.close(resolve));
-	return port;
-}
 async function stop(child) {
 	if (!child || child.exitCode !== null || child.signalCode !== null) return;
 	const exited = once(child, "exit");
@@ -207,9 +200,10 @@ try {
 	const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
 	const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family: '${family}'; src: local('Arial'); font-weight: 100 900; }`]));
 	fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports = ${JSON.stringify(fonts)};\n`);
-	const port = await freePort(); origin = `http://127.0.0.1:${port}`;
 	const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, NODE_ENV: "development", LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"), LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
-	const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] }); children.push(server);
+	ownedServer = await startOwnedNextSmoke({ profile: home, cwd: root, env, mode: "dev" });
+	const { child: server } = ownedServer;
+	origin = ownedServer.origin;
 	const captureServer = data => { serverLogs = (serverLogs + data).slice(-28000); };
 	server.stdout.on("data", captureServer); server.stderr.on("data", captureServer);
 	await startup(server, () => serverLogs, /Ready in/);
@@ -367,7 +361,7 @@ try {
 	}
 	// Actual Electron main + actual sandboxed preload. Temporary launcher sets
 	// userData BEFORE production main appends its -dev suffix or takes a lock.
-	const debugPort = await freePort();
+	const debugPort = await freeSmokePort();
 	const launcher = path.join(home, "electron-launcher.cjs");
 	fs.mkdirSync(path.join(home, "desktop-profile"), { recursive: true });
 	fs.mkdirSync(path.join(home, "desktop-profile-dev"), { recursive: true });
@@ -421,5 +415,6 @@ try {
 	shuttingDown = true;
 	for (const browser of browsers.reverse()) { try { await browser.close(); } catch {} }
 	for (const child of children.reverse()) await stop(child);
+	await ownedServer?.stop();
 	fs.rmSync(home, { recursive: true, force: true });
 }

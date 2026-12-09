@@ -3,11 +3,9 @@
  * the browser uses a fresh profile. Creates only synthetic session records.
  * Run: node scripts/smoke-opening-prompt.mjs
  */
+import { startOwnedNextSmoke } from "./lib/owned-smoke-lifetime.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import fs from "node:fs";
-import net from "node:net";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -26,21 +24,13 @@ const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family 
 	`@font-face { font-family: '${family}'; src: local('Arial'); font-weight: 100 900; }`,
 ]));
 fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports = ${JSON.stringify(fonts)};\n`);
-const listener = net.createServer();
-listener.listen(0, "127.0.0.1");
-await once(listener, "listening");
-const port = listener.address().port;
-await new Promise(resolve => listener.close(resolve));
-const origin = `http://127.0.0.1:${port}`;
 const env = {
 	PATH: process.env.PATH, HOME: home, TMPDIR: home, NODE_ENV: "development",
 	LH_DATA_DIR: path.join(home, "data"), LH_AUTH_FILE: path.join(home, "auth.json"),
 	LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1",
 	NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs"),
 };
-const server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], {
-	cwd: root, env, stdio: ["ignore", "pipe", "pipe"],
-});
+const { child: server, origin, stop } = await startOwnedNextSmoke({ profile: home, cwd: root, env, mode: "dev" });
 let logs = "";
 const capture = data => { logs = (logs + data).slice(-24000); };
 server.stdout.on("data", capture); server.stderr.on("data", capture);
@@ -245,10 +235,7 @@ try {
 	console.error(JSON.stringify({ checks, errors, url: page?.url(), dom: await page?.evaluate(() => ({ inputs: [...document.querySelectorAll('[data-file-path-input]')].map(e => ({ length: [...e.childNodes].map(n => n.nodeType === 1 ? n.getAttribute('data-file-path-source') ?? n.textContent : n.textContent).join('').length, placeholder: e.getAttribute('data-placeholder') })), buttons: [...document.querySelectorAll('button[aria-label="Send"], button[aria-label="Start session"]')].map(e => ({ disabled: e.disabled, label: e.getAttribute('aria-label') })), alerts: [...document.querySelectorAll('[role="alert"]')].map(e => e.textContent), failStorage: window.failOpeningStorage, text: document.body.innerText.slice(-1200) })).catch(() => null) }, null, 2));
 	console.error(logs); process.exitCode = 1;
 } finally {
-	await browser?.close();
-	const exited = once(server, "exit");
-	server.kill("SIGTERM");
-	const killTimer = setTimeout(() => server.kill("SIGKILL"), 5000); killTimer.unref();
-	await exited; clearTimeout(killTimer);
+	try { await browser?.close(); }
+	finally { await stop(); }
 	fs.rmSync(home, { recursive: true, force: true });
 }

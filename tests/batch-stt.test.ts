@@ -29,6 +29,7 @@ const base = "http://localhost:8000/v1";
 const custom = { ...defaults, engine: "custom", customBaseUrl: base, customModel: "whisper" } as const;
 
 beforeEach(() => {
+	fs.rmSync(path.dirname(SETTINGS_FILE), { recursive: true, force: true });
 	fs.writeFileSync(authFile, JSON.stringify(fakeKeys));
 	writeSettings({ version: 1, dictation: defaults });
 });
@@ -76,7 +77,7 @@ test("malformed persisted engine cannot fall back to a legacy Deepgram key", asy
 		assert.equal(body.dictationEngine, undefined, `invalid routing: ${raw}`);
 	}
 	fs.rmSync(SETTINGS_FILE);
-	assert.equal((await (await getSettings()).json()).dictationEngine, "deepgram", "genuinely absent settings are legacy eligible");
+	assert.equal((await (await getSettings()).json()).dictationEngine, undefined, "quarantined settings remain unavailable");
 });
 
 test("unreadable settings cannot fall back to a legacy Deepgram key", async (t) => {

@@ -75,4 +75,4 @@ export { studyGoalsService, studyGoalsErrorResponse, StudyGoalsError, STUDY_IMPO
 
 export { assertSettingsWritable } from "../store/settings.ts";
 export { StoredDataCorruptError } from "../store/stored-data.ts";
-export { listDamagedStores } from "./store-damage.ts";
+export { listDamagedStores, listResettableStores, resetDamagedStoreToDefaults } from "./store-damage.ts";

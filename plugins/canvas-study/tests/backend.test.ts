@@ -352,3 +352,49 @@ test("backend activate wires RPC handlers, instructions, tools, and security gua
   cleanup();
   assert.equal(handlers.size, 0);
 });
+
+
+/** A fetch that never answers until its signal aborts, like a stalled Canvas host. */
+const hangingFetch: typeof fetch = (_url, init) => new Promise((_resolve, reject) => {
+  init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+});
+
+function client(fetchImpl: typeof fetch, requestTimeoutMs = 40) {
+  return new CanvasClient({ baseUrl: "https://canvas.example.edu", token: "t", fetchImpl, maxRetries: 0, requestTimeoutMs });
+}
+
+test("a stalled API request fails with a timeout, not a hang", async () => {
+  const started = Date.now();
+  const result = await client(hangingFetch).safeRequestJson("courses");
+  assert.equal(result.ok, false);
+  assert.match(result.error ?? "", /timed out after \d+s on courses/);
+  assert.equal(result.status, 504);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("a caller's own abort is not reported as a timeout", async () => {
+  const controller = new AbortController();
+  const pending = client(hangingFetch, 5000).safeRequestJson("courses", {}, controller.signal);
+  controller.abort();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.doesNotMatch(result.error ?? "", /timed out/);
+});
+
+test("a stalled download times out waiting for headers", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-canvas-timeout-"));
+  try {
+    await assert.rejects(
+      client(hangingFetch).downloadFile("https://canvas.example.edu/files/1/download", path.join(dir, "a.bin")),
+      /timed out after \d+s/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a prompt response is untouched by the timeout", async () => {
+  const ok: typeof fetch = async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+  const result = await client(ok, 5000).safeRequestJson("courses");
+  assert.equal(result.ok, true);
+});

@@ -356,6 +356,8 @@ export interface CanvasClientOptions {
   fetchImpl?: FetchLike;
   maxRetries?: number;
   retryBaseDelayMs?: number;
+  /** Per-request limit: whole request for API calls, time to response headers for downloads. Default 30 s. */
+  requestTimeoutMs?: number;
 }
 
 export interface SafeResult<T> {
@@ -396,6 +398,7 @@ export class CanvasClient {
   private readonly fetchImpl: FetchLike;
   private readonly maxRetries: number;
   private readonly retryBaseDelayMs: number;
+  private readonly requestTimeoutMs: number;
 
   constructor(options: CanvasClientOptions = {}) {
     const cfg = loadConfig(options.configFile);
@@ -408,6 +411,7 @@ export class CanvasClient {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.maxRetries = options.maxRetries ?? 3;
     this.retryBaseDelayMs = options.retryBaseDelayMs ?? 300;
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
 
     if (!this.token && !this.cookie) {
       throw new CanvasAuthExpiredError(
@@ -458,6 +462,26 @@ export class CanvasClient {
     return url.toString();
   }
 
+  /** One fetch with a deadline. `headersOnly` releases the timer once headers arrive, so a large download may keep streaming. */
+  private async fetchTimed(url: string, init: RequestInit, endpoint: string, headersOnly = false): Promise<Response> {
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), this.requestTimeoutMs);
+    timer.unref?.();
+    const signal = init.signal ? AbortSignal.any([init.signal, deadline.signal]) : deadline.signal;
+    try {
+      const res = await this.fetchImpl(url, { ...init, signal });
+      if (headersOnly) clearTimeout(timer);
+      return res;
+    } catch (err) {
+      if (deadline.signal.aborted && !init.signal?.aborted) {
+        throw new CanvasApiError(`Canvas timed out after ${Math.round(this.requestTimeoutMs / 1000)}s on ${endpoint}`, 504, endpoint);
+      }
+      throw err;
+    } finally {
+      if (headersOnly) clearTimeout(timer);
+    }
+  }
+
   private async fetchJsonResponse(url: string, endpoint: string, signal?: AbortSignal): Promise<Response> {
     const baseHost = new URL(this.baseUrl).hostname;
 
@@ -466,11 +490,11 @@ export class CanvasClient {
       let res: Response | null = null;
 
       for (let hop = 0; hop < 4; hop += 1) {
-        res = await this.fetchImpl(currentUrl, {
+        res = await this.fetchTimed(currentUrl, {
           headers: this.getAuthHeaders(true),
           redirect: "manual",
           signal,
-        });
+        }, endpoint);
 
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get("location");
@@ -674,13 +698,13 @@ export class CanvasClient {
           targetHost.endsWith(".instructure.com") ||
           targetHost.endsWith(".colostate.edu");
 
-        res = await this.fetchImpl(currentUrl, {
+        res = await this.fetchTimed(currentUrl, {
           headers: isCanvasHost
             ? this.getAuthHeaders(false)
             : { "User-Agent": "LearnHarness-Canvas-Study/1.0" },
           redirect: "manual",
           signal,
-        });
+        }, "file download", true);
 
         if (res.status >= 300 && res.status < 400) {
           const location = res.headers.get("location");

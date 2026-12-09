@@ -1,7 +1,7 @@
 {
   "id":"r",
   "items":[
-    {"id":"q1","skillId":"s","kind":"multiple-choice","question":"Which method uses older costs first?","choices":["FIFO","LIFO"]},
-    {"id":"q2","skillId":"t","kind":"problem","question":"Calculate the closing balance."}
+    {"id":"q1","kind":"multiple-choice","question":"Which method uses older costs first?","choices":["FIFO","LIFO"]},
+    {"id":"q2","kind":"problem","question":"Calculate the closing balance."}
   ]
 }

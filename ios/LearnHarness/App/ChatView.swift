@@ -3,7 +3,7 @@ import SwiftUI
 struct ChatView: View {
     @State private var launch: StudyLaunch
     @State private var record: ChatRecord?
-    @State private var liveMessages: [ChatMessage] = []
+    @State private var liveText = ""
     @State private var draft = ""
     @State private var error: String?
     @State private var busy = false
@@ -24,12 +24,12 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if let record {
-                        ForEach(Array(record.messages.filter(\.isVisible).enumerated()), id: \.offset) { _, message in
+                        ForEach(Array(record.messages.enumerated()), id: \.offset) { _, message in
                             messageView(message)
                         }
                     }
-                    ForEach(Array(liveMessages.enumerated()), id: \.offset) { _, message in
-                        messageView(message)
+                    if !liveText.isEmpty {
+                        messageView(ChatMessage(role: "assistant", text: liveText))
                     }
                     if busy {
                         ProgressView().accessibilityLabel("Waiting for the Mac")
@@ -45,7 +45,7 @@ struct ChatView: View {
                 .padding()
             }
             .defaultScrollAnchor(.bottom)
-            .onChange(of: liveMessages.last?.text) { _, _ in proxy.scrollTo("bottom") }
+            .onChange(of: liveText) { _, _ in proxy.scrollTo("bottom") }
             .onChange(of: record?.messages.count) { _, _ in proxy.scrollTo("bottom") }
             .scrollDismissesKeyboard(.interactively)
         }
@@ -113,7 +113,7 @@ struct ChatView: View {
         retryNavigation = nil
         let current = try await api.chat(launch.chatId)
         record = current
-        liveMessages = []
+        liveText = ""
         if let uncertain = uncertainDelivery {
             if matches(uncertain.text, in: current) > uncertain.previousMatches,
                draft.trimmingCharacters(in: .whitespacesAndNewlines) == uncertain.text {
@@ -123,7 +123,7 @@ struct ChatView: View {
         }
         if current.turnInFlight {
             try await followReply(api)
-        } else if current.messages.isEmpty && launch.needsOpening {
+        } else if !current.hasMessages && launch.needsOpening {
             try await api.send(launch.openingText, to: launch.chatId)
             try await followReply(api)
         } else {
@@ -150,28 +150,16 @@ struct ChatView: View {
 
     private func followReply(_ api: LearnHarnessAPI) async throws {
         var streamError: String?
-        var partial: ChatMessage?
-        var completed: [ChatMessage] = []
-        let savedIds = Set(record?.messages.compactMap(\.id) ?? [])
         try await api.streamChat(launch.chatId) { event in
-            if event.type == "error" { streamError = event.errorText }
-            guard let message = event.message, message.role == "assistant",
-                  message.id.map({ !savedIds.contains($0) }) ?? true else { return }
             switch event.type {
-            case "message_update":
-                partial = message.isVisible ? message : nil
-            case "message_end":
-                if message.isVisible { completed.append(message) }
-                partial = nil
-                if message.stopReason == "error" { streamError = message.errorMessage ?? "The reply failed." }
-            default:
-                break
+            case "text_delta": liveText += event.text ?? ""
+            case "error": streamError = event.errorText ?? "The study reply failed."
+            default: break
             }
-            liveMessages = completed + (partial.map { [$0] } ?? [])
         }
         let settled = try await api.chat(launch.chatId)
         record = settled
-        liveMessages = []
+        liveText = ""
         error = settled.turnError ?? streamError
     }
 
@@ -194,7 +182,7 @@ struct ChatView: View {
             }
             launch = following
             record = nil
-            liveMessages = []
+            liveText = ""
             draft = ""
             uncertainDelivery = nil
             try await refresh(api)

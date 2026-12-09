@@ -24,4 +24,4 @@ xcodebuild -project ios/LearnHarness/LearnHarness.xcodeproj \
   -parallel-testing-enabled NO test
 ```
 
-The tests use bundled JSON and SSE fixtures with an intercepted URL session.
+The tests use bundled JSON and SSE fixtures with an intercepted URL session. Every fixture request is checked against the same route list the server uses for remote access.

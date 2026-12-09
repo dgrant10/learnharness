@@ -1,7 +1,6 @@
 {
   "queue": {
     "localDate": "2026-12-09",
-    "tz": "America/Denver",
     "upcoming": [
       {"id":"2026-12-09:g:s:teach","goalId":"g","skillId":"s","type":"teach","minutes":15,"deadlineAt":1796857200000}
     ],
@@ -15,6 +14,5 @@
       {"id":"s","name":"Inventory","partLabels":["Multiple choice"],"order":0}
     ],"format":{"parts":[{"itemType":"problem","itemCount":3}]}}
   ],
-  "progress": [{"goalId":"g","skills":[{"skillId":"s","status":"gap"},{"skillId":"t","status":"verified"}]}],
-  "diagnostics": {"ignored": true}
+  "progress": [{"goalId":"g","skills":[{"skillId":"s","status":"gap"},{"skillId":"t","status":"verified"}]}]
 }

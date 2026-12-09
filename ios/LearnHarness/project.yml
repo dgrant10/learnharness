@@ -22,7 +22,10 @@ targets:
   LearnHarnessTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - Tests
+      - path: ../../src/server/ios-api-routes.json
+        buildPhase: resources
     dependencies:
       - target: LearnHarness
     settings:

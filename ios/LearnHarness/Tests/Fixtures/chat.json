@@ -1,11 +1,11 @@
 {
-  "id":"c",
-  "title":"Inventory",
-  "turnInFlight":false,
-  "messages":[
-    {"id":"one","role":"user","content":"Help me study inventory valuation."},
-    {"id":"two","role":"assistant","content":[{"type":"thinking","thinking":"fixture"},{"type":"text","text":"Let’s compare FIFO and LIFO."}]},
-    {"id":"three","role":"custom","customType":"plan-block","content":{"stored":"opaque"}},
-    {"id":"four","role":"user","content":[{"type":"text","text":"Start with FIFO."},{"type":"image","mimeType":"image/png"}]}
+  "id": "c",
+  "title": "Inventory",
+  "turnInFlight": false,
+  "hasMessages": true,
+  "messages": [
+    {"role": "user", "text": "Help me study inventory valuation."},
+    {"role": "assistant", "text": "Let’s compare FIFO and LIFO."},
+    {"role": "user", "text": "Start with FIFO."}
   ]
 }

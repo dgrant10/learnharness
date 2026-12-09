@@ -15,10 +15,12 @@
 		951C7A4CF58DDF35B39F17CD /* rehearsal.json in Resources */ = {isa = PBXBuildFile; fileRef = 43E09108AA1EB8A3F7C17AE3 /* rehearsal.json */; };
 		9D1FA038224EF20C5345E4BB /* LearnHarnessAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56D67FEC6602B8B6C8E03E3D /* LearnHarnessAPI.swift */; };
 		A4CF7C9DFC67FB52CCE54518 /* turn.sse in Resources */ = {isa = PBXBuildFile; fileRef = 9B85AFEA73C30D0929267FFC /* turn.sse */; };
+		B432B1D104B61462121FD4DC /* turn-error.sse in Resources */ = {isa = PBXBuildFile; fileRef = 02838B0BA5A0995BD9DA471E /* turn-error.sse */; };
 		BFA889B651B12336EF5EAB4E /* rehearsal-result.json in Resources */ = {isa = PBXBuildFile; fileRef = A1AAF0DAE81C112255A21FC1 /* rehearsal-result.json */; };
 		C0A04C5D8B069C5F0686E32A /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FDADFB1C3D3FD7EABB19203 /* ChatView.swift */; };
 		C6E5A93EF2D5B7BBE4089EF3 /* LearnHarnessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0191C6668846621C6D790BF1 /* LearnHarnessApp.swift */; };
 		DAA81DF6CA42A766C8C83766 /* today.json in Resources */ = {isa = PBXBuildFile; fileRef = 40AF4E1DB734F931C88158E9 /* today.json */; };
+		E62B997F1B454708DA5EF3B7 /* ios-api-routes.json in Resources */ = {isa = PBXBuildFile; fileRef = DB17AE4BA9946F9F4A3E115A /* ios-api-routes.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -33,6 +35,7 @@
 
 /* Begin PBXFileReference section */
 		0191C6668846621C6D790BF1 /* LearnHarnessApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnHarnessApp.swift; sourceTree = "<group>"; };
+		02838B0BA5A0995BD9DA471E /* turn-error.sse */ = {isa = PBXFileReference; path = "turn-error.sse"; sourceTree = "<group>"; };
 		0B3CAD95901B75CCFEA5006B /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		1D17B359F9EC7AB64627BD8A /* LearnHarnessTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LearnHarnessTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		1DEDAC662265A729D9761411 /* LearnHarnessAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnHarnessAPITests.swift; sourceTree = "<group>"; };
@@ -45,6 +48,7 @@
 		9B85AFEA73C30D0929267FFC /* turn.sse */ = {isa = PBXFileReference; path = turn.sse; sourceTree = "<group>"; };
 		A1AAF0DAE81C112255A21FC1 /* rehearsal-result.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "rehearsal-result.json"; sourceTree = "<group>"; };
 		BE87A15DE6632DBA8D5EF9E1 /* LearnHarness.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LearnHarness.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		DB17AE4BA9946F9F4A3E115A /* ios-api-routes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "ios-api-routes.json"; sourceTree = "<group>"; };
 		E97C883EA15EC00BC2068592 /* RehearsalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RehearsalView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -62,9 +66,19 @@
 			isa = PBXGroup;
 			children = (
 				B92327BD161C2CA30A03BE20 /* App */,
+				8FAF0242B227310442B1BD8E /* server */,
 				3D17188FB215C8016E43CC3F /* Tests */,
 				C46D4AEA128BB21E230B7EAB /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		8FAF0242B227310442B1BD8E /* server */ = {
+			isa = PBXGroup;
+			children = (
+				DB17AE4BA9946F9F4A3E115A /* ios-api-routes.json */,
+			);
+			name = server;
+			path = ../../src/server;
 			sourceTree = "<group>";
 		};
 		A457DAC08BA3348A67EEDD0C /* Fixtures */ = {
@@ -75,6 +89,7 @@
 				A1AAF0DAE81C112255A21FC1 /* rehearsal-result.json */,
 				43E09108AA1EB8A3F7C17AE3 /* rehearsal.json */,
 				40AF4E1DB734F931C88158E9 /* today.json */,
+				02838B0BA5A0995BD9DA471E /* turn-error.sse */,
 				9B85AFEA73C30D0929267FFC /* turn.sse */,
 			);
 			path = Fixtures;
@@ -177,10 +192,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				475DC767BBD653844322652B /* chat.json in Resources */,
+				E62B997F1B454708DA5EF3B7 /* ios-api-routes.json in Resources */,
 				9107F02ECD95B25DFF6BE171 /* launch.json in Resources */,
 				BFA889B651B12336EF5EAB4E /* rehearsal-result.json in Resources */,
 				951C7A4CF58DDF35B39F17CD /* rehearsal.json in Resources */,
 				DAA81DF6CA42A766C8C83766 /* today.json in Resources */,
+				B432B1D104B61462121FD4DC /* turn-error.sse in Resources */,
 				A4CF7C9DFC67FB52CCE54518 /* turn.sse in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

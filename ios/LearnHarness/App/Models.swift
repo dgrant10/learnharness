@@ -90,45 +90,18 @@ struct ChatRecord: Decodable {
     let title: String
     let messages: [ChatMessage]
     let turnInFlight: Bool
+    let hasMessages: Bool
     let turnError: String?
 }
 
 struct ChatMessage: Decodable {
-    struct Block: Decodable {
-        let type: String
-        let text: String?
-    }
-
-    let id: String?
     let role: String
     let text: String
-    let stopReason: String?
-    let errorMessage: String?
-
-    var isVisible: Bool { (role == "user" || role == "assistant") && !text.isEmpty }
-
-    private enum CodingKeys: String, CodingKey { case id, role, content, stopReason, errorMessage }
-
-    init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        id = try fields.decodeIfPresent(String.self, forKey: .id)
-        role = try fields.decode(String.self, forKey: .role)
-        stopReason = try fields.decodeIfPresent(String.self, forKey: .stopReason)
-        errorMessage = try fields.decodeIfPresent(String.self, forKey: .errorMessage)
-        if role != "user" && role != "assistant" {
-            text = ""
-        } else if let value = try? fields.decode(String.self, forKey: .content) {
-            text = value
-        } else {
-            let blocks = try fields.decodeIfPresent([Block].self, forKey: .content) ?? []
-            text = blocks.filter { $0.type == "text" }.compactMap(\.text).joined(separator: "\n\n")
-        }
-    }
 }
 
 struct ChatEvent: Decodable {
     let type: String
-    let message: ChatMessage?
+    let text: String?
     let errorText: String?
 }
 

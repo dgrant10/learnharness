@@ -65,7 +65,9 @@ final class LearnHarnessAPITests: XCTestCase {
             case "/api/study-goals/navigate":
                 let body = try Self.body(request)
                 XCTAssertEqual(body["chatId"] as? String, "c")
-                XCTAssertEqual(body["next"] as? Bool, false)
+                if try XCTUnwrap(body["next"] as? Bool) {
+                    return (200, "application/json", try Self.fixture("launch.json"))
+                }
                 return (200, "application/json", Data("null".utf8))
             default:
                 XCTFail("Unexpected path \(url.path)")
@@ -73,17 +75,32 @@ final class LearnHarnessAPITests: XCTestCase {
             }
         }
         let chat = try await api.chat("c")
-        XCTAssertEqual(chat.messages.filter(\.isVisible).map(\.text), [
+        XCTAssertTrue(chat.hasMessages)
+        XCTAssertEqual(chat.messages.map(\.text), [
             "Help me study inventory valuation.", "Let’s compare FIFO and LIFO.", "Start with FIFO."
         ])
         try await api.send("Start with FIFO.", to: chat.id)
-        var snapshots: [String] = []
+        var deltas: [String] = []
         try await api.streamChat(chat.id) { event in
-            if event.type == "message_update", let text = event.message?.text { snapshots.append(text) }
+            if event.type == "text_delta", let text = event.text { deltas.append(text) }
         }
-        XCTAssertEqual(snapshots, ["FIFO", "FIFO uses older costs first."])
-        let next = try await api.leaveChat(chat.id, next: false)
-        XCTAssertNil(next)
+        XCTAssertEqual(deltas, ["FIFO", " uses older costs first."])
+        let next = try await api.leaveChat(chat.id, next: true)
+        XCTAssertEqual(next?.chatId, "c")
+        let back = try await api.leaveChat(chat.id, next: false)
+        XCTAssertNil(back)
+    }
+
+    @MainActor
+    func testChatStreamReadsFixedErrorBeforeCompletion() async throws {
+        let api = try client { _ in
+            (200, "text/event-stream", try Self.fixture("turn-error.sse"))
+        }
+        var errors: [String] = []
+        try await api.streamChat("c") { event in
+            if event.type == "error", let message = event.errorText { errors.append(message) }
+        }
+        XCTAssertEqual(errors, ["The study reply failed. Try again from your Mac or iPhone."])
     }
 
     func testRehearsalStartAndSubmit() async throws {
@@ -101,6 +118,8 @@ final class LearnHarnessAPITests: XCTestCase {
         }
         let rehearsal = try await api.startRehearsal(goalID: "g", withProblems: true)
         XCTAssertNil(rehearsal.result)
+        let resumed = try await api.startRehearsal(goalID: "g", withProblems: true)
+        XCTAssertEqual(resumed.id, rehearsal.id)
         XCTAssertFalse(rehearsal.isComplete(["q1": "0", "q2": " "]))
         let answers = ["q1": "0", "q2": "100"]
         XCTAssertTrue(rehearsal.isComplete(answers))
@@ -134,7 +153,17 @@ final class LearnHarnessAPITests: XCTestCase {
     }
 
     private func client(_ handler: @escaping FixtureProtocol.Handler) throws -> LearnHarnessAPI {
-        FixtureProtocol.handler = handler
+        let allowed = Set(try JSONDecoder().decode([String].self, from: Self.fixture("ios-api-routes.json")))
+        FixtureProtocol.handler = { request in
+            let url = try XCTUnwrap(request.url)
+            let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            let path = components.percentEncodedPath.replacingOccurrences(
+                of: #"^/api/chats/[^/]+(?=/|$)"#, with: "/api/chats/:id", options: .regularExpression
+            )
+            let method = try XCTUnwrap(request.httpMethod)
+            XCTAssertTrue(allowed.contains("\(method) \(path)"), "Route is outside the server's iOS v1 allowlist")
+            return try handler(request)
+        }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [FixtureProtocol.self]
         let session = URLSession(configuration: config)

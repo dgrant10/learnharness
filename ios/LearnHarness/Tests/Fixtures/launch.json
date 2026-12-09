@@ -1,8 +1,6 @@
 {
-  "activity": {"id":"2026-12-09:g:s:teach"},
   "chatId":"c",
   "title":"Inventory",
   "openingText":"Help me study inventory valuation.",
-  "created":true,
   "needsOpening":true
 }

@@ -26,7 +26,7 @@
  *
  * Implements core/ports.ts GraphStore. data/graph/* is exclusively this
  * adapter's. Reads are strict against the contracts.ts shapes (the 2026-09-02
- * graph redesign): corrupt lines are skipped, never guessed at — the ledgers
+ * graph redesign): malformed JSON quarantines the entire ledger. The ledgers
  * are the source of truth and everything else is derived (core/graph.ts,
  * which takes this port as a parameter). Same idioms as src/store/chats.ts:
  * sync fs, no framework.
@@ -35,6 +35,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { LEDGER_FILES, POSITIONS_FILE, SOURCES_FILE } from "../../config.ts";
+import { parseJsonLines, prepareStoredWrite, readStoredFile, readStoredJson } from "./stored-data.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 import type {
@@ -54,29 +55,10 @@ import type { GraphStore } from "../core/ports.ts";
 function appendLine<T>(file: string, record: T): void {
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
+	prepareStoredWrite(file, parseJsonLines);
 	fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf-8");
 }
 
-function readRawLines(file: string): unknown[] {
-	let raw: string;
-	try {
-		raw = fs.readFileSync(file, "utf-8");
-	} catch {
-		return []; // no ledger yet — nothing has ever been emitted
-	}
-	const out: unknown[] = [];
-	for (const line of raw.split("\n")) {
-		const trimmed = line.trim();
-		if (trimmed.length === 0) continue;
-		try {
-			out.push(JSON.parse(trimmed));
-		} catch {
-			// Corrupt line: skip rather than fail the whole read — a torn
-			// append must never take the home graph down with it.
-		}
-	}
-	return out;
-}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
 	return typeof v === "object" && v !== null;
@@ -87,7 +69,7 @@ const isString = (v: unknown): v is string => typeof v === "string";
 /** Strict shape guards — anything not matching a W4 ledger shape is skipped. */
 function readValid<T>(file: string, isValid: (v: unknown) => v is T): T[] {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	return readRawLines(file).filter(isValid);
+	return (readStoredFile(file, parseJsonLines)?.value ?? []).filter(isValid);
 }
 
 /** Provenance points are (chatId, messageId) pairs — message-granular. */
@@ -181,6 +163,7 @@ export const graphStore: GraphStore = {
 		let removed = 0;
 		for (const id of ids) if (Object.hasOwn(all, id)) { delete all[id]; removed++; }
 		if (removed === 0) return 0;
+		prepareStoredWrite(SOURCES_FILE);
 		writeFileAtomicSync(SOURCES_FILE, JSON.stringify(all, null, "\t"));
 		removeLeftoverTemps(SOURCES_FILE); // crash leftovers would still hold the deleted sources
 		return removed;
@@ -227,6 +210,8 @@ export const graphStore: GraphStore = {
 			// JSONL: one record per line, trailing newline — the reader
 			// must see exactly what appendLine would have written.
 			const body = records.map((record) => JSON.stringify(record)).join("\n") + (records.length > 0 ? "\n" : "");
+			assertGraphFormat();
+			prepareStoredWrite(file, parseJsonLines);
 			writeFileAtomicSync(file, body);
 			removeLeftoverTemps(file); // crash leftovers would still hold the purged records
 		}
@@ -239,27 +224,18 @@ export const graphStore: GraphStore = {
  *  handling (a browser commit must be able to detect "the graph changed
  *  underneath me"); reads just return the map. */
 function readPositionMap(): Record<string, Position> {
-	let raw: string;
-	try {
-		raw = fs.readFileSync(POSITIONS_FILE, "utf-8");
-	} catch {
-		return {}; // no ledger yet — nothing has ever settled
+	const parsed = readStoredJson(POSITIONS_FILE);
+	if (!isRecord(parsed) || !isRecord(parsed.positions)) return {};
+	const out: Record<string, Position> = {};
+	for (const [id, value] of Object.entries(parsed.positions)) {
+		if (isPosition(value)) out[id] = { x: value.x, y: value.y };
 	}
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed) || !isRecord(parsed.positions)) return {};
-		const out: Record<string, Position> = {};
-		for (const [id, value] of Object.entries(parsed.positions)) {
-			if (isPosition(value)) out[id] = { x: value.x, y: value.y };
-		}
-		return out;
-	} catch {
-		return {};
-	}
+	return out;
 }
 
 function writePositionMap(positions: Record<string, Position>): void {
 	fs.mkdirSync(path.dirname(POSITIONS_FILE), { recursive: true });
+	prepareStoredWrite(POSITIONS_FILE);
 	writeFileAtomicSync(POSITIONS_FILE, JSON.stringify({ positions, updatedAt: new Date().toISOString() }, null, "\t"));
 }
 
@@ -270,28 +246,19 @@ const isPosition = (v: unknown): v is Position =>
  *  the usage log lives inside the record (like a chat's JSON file). */
 function readSourceMap(): Record<string, NotesSource> {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	let raw: string;
-	try {
-		raw = fs.readFileSync(SOURCES_FILE, "utf-8");
-	} catch {
-		return {};
+	const parsed = readStoredJson(SOURCES_FILE);
+	if (!isRecord(parsed)) return {};
+	const out: Record<string, NotesSource> = {};
+	for (const [id, value] of Object.entries(parsed)) {
+		if (isNotesSource(value)) out[id] = value;
 	}
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed)) return {};
-		const out: Record<string, NotesSource> = {};
-		for (const [id, value] of Object.entries(parsed)) {
-			if (isNotesSource(value)) out[id] = value;
-		}
-		return out;
-	} catch {
-		return {};
-	}
+	return out;
 }
 
 function writeSourceMap(map: Record<string, NotesSource>): void {
 	fs.mkdirSync(path.dirname(SOURCES_FILE), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
+	prepareStoredWrite(SOURCES_FILE);
 	writeFileAtomicSync(SOURCES_FILE, JSON.stringify(map, null, "\t"), { allowInPlaceFallback: true });
 }
 

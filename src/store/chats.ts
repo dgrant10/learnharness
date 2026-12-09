@@ -19,6 +19,7 @@ import type { LhMessage } from "../core/native-messages.ts";
 import { activeProblemOf, danglingQuestionOf } from "../core/native-messages.ts";
 import { phaseAt3Lh } from "../core/phases.ts";
 import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
+import { backupStoredFile, readStoredFile, readStoredJson, StoredDataCorruptError } from "./stored-data.ts";
 
 function chatFile(id: string): string {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid chat id: ${id}`);
@@ -57,16 +58,18 @@ function createChat(title: string, kind?: "practice"): ChatRecord {
  *  lazy migration means existing files only get stamped on their next write.
  *  A future-version guard lives on the read side (getChat). */
 function writeChat(record: ChatRecord): void {
-	writeFileAtomicSync(chatFile(record.id), JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: true });
+	const file = chatFile(record.id);
+	const previous = readStoredFile(file, JSON.parse);
+	if (previous) {
+		const version = previous.value?.version ?? 1;
+		backupStoredFile(file, previous.text, version < CURRENT_CHAT_VERSION || previous.value?.version === undefined ? version : undefined);
+	}
+	writeFileAtomicSync(file, JSON.stringify({ ...record, version: CURRENT_CHAT_VERSION }, null, "\t"), { allowInPlaceFallback: true });
 }
 
 function getChat(id: string): ChatRecord | null {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(fs.readFileSync(/* turbopackIgnore: true */ chatFile(id), "utf-8"));
-	} catch {
-		return null;
-	}
+	const parsed = readStoredJson(chatFile(id));
+	if (parsed === undefined) return null;
 	// Honest refusal (owner ruling 2026-10-10): a record stamped NEWER than
 	// this build (the downgrade scenario) reads as absent, never misparsed —
 	// the next read-modify-write must not rewrite what it doesn't understand.
@@ -84,7 +87,13 @@ function listChats(): ChatSummary[] {
 		return fs
 			.readdirSync(/* turbopackIgnore: true */ PATHS.chats)
 			.filter((f) => f.endsWith(".json"))
-			.map((f) => getChat(f.slice(0, -5)))
+			.map((f) => {
+				try { return getChat(f.slice(0, -5)); }
+				catch (error) {
+					if (error instanceof StoredDataCorruptError) return null;
+					throw error;
+				}
+			})
 			.filter((r): r is ChatRecord => r !== null)
 			.map(({ messages, tree, turns, extractions, imageSnapshots: _imageSnapshots, sideChats: _sideChats, ...summary }) => {
 				// Per-record isolation (Wave B): a record whose messages fail the

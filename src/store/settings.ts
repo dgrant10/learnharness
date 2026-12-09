@@ -28,6 +28,7 @@ import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
+import { readStoredJson, StoredDataCorruptError } from "./stored-data.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
 
@@ -71,15 +72,12 @@ function settingsAreAbsent(): boolean {
 }
 
 export function readFileAccessSettings(): FileAccessSettingsResult {
-	let raw: string;
-	try { raw = fs.readFileSync(SETTINGS_FILE, "utf-8"); }
-	catch (error) {
-		return (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent()
-			? { ok: true, settings: { restricted: false, folders: [] } }
-			: { ok: false, error: FILE_ACCESS_ERROR };
-	}
-	try { return fileAccessFromRecord(JSON.parse(raw)); }
-	catch { return { ok: false, error: FILE_ACCESS_ERROR }; }
+	try {
+		const raw = readStoredJson(SETTINGS_FILE);
+		if (raw !== undefined) return fileAccessFromRecord(raw);
+		if (settingsAreAbsent()) return { ok: true, settings: { restricted: false, folders: [] } };
+	} catch { /* existing damage or an unreadable file */ }
+	return { ok: false, error: FILE_ACCESS_ERROR };
 }
 
 /** Validate the unsanitized routing choice: a genuinely absent engine is
@@ -97,18 +95,16 @@ function dictationRoutingValid(raw: unknown): boolean {
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
  * but report whether the raw engine choice can safely determine audio routing. */
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
-	let raw: string;
-	try {
-		raw = fs.readFileSync(SETTINGS_FILE, "utf-8");
-	} catch (error) {
-		return { settings: null, dictationRoutingValid: (error as NodeJS.ErrnoException).code === "ENOENT" && settingsAreAbsent() };
-	}
 	let parsed: unknown;
 	try {
-		parsed = JSON.parse(raw);
-	} catch {
+		parsed = readStoredJson(SETTINGS_FILE);
+	} catch (error) {
+		if (error instanceof StoredDataCorruptError) {
+			return { settings: { version: 1, agent: { fileAccess: { restricted: true, folders: [] } } }, dictationRoutingValid: false };
+		}
 		return { settings: null, dictationRoutingValid: false };
 	}
+	if (parsed === undefined) return { settings: null, dictationRoutingValid: settingsAreAbsent() };
 	const record = sanitizeUserSettings(parsed);
 	if (!record) return { settings: null, dictationRoutingValid: false };
 	if (!fileAccessFromRecord(parsed).ok) {
@@ -128,13 +124,16 @@ export function readSettings(): UserSettings | null {
 }
 
 /** Persist the record (sanitized). Returns what was written. */
+export function assertSettingsWritable(): void {
+	readStoredJson(SETTINGS_FILE);
+}
+
 export function writeSettings(raw: unknown): UserSettings {
+	assertSettingsWritable();
 	const settings = sanitizeUserSettings(raw);
 	if (!settings) throw new Error("settings record must be a JSON object");
 	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {
-		// A whole-file corruption cannot be carried by readSettings (null).
-		// Saving another preference repairs it into a BLOCKED policy unless
-		// the write explicitly supplies a valid file-access preference.
+		// Preserve a blocked policy if the existing JSON has an invalid policy shape.
 		settings.agent = { ...settings.agent, fileAccess: { restricted: true, folders: [] } };
 	}
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });

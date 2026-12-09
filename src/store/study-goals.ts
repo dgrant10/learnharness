@@ -24,6 +24,7 @@ import {
 	type StudyGoalsRecord,
 } from "../core/study-goals/contracts.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { backupStoredFile, readStoredFile } from "./stored-data.ts";
 
 export class StudyGoalsVersionError extends Error {
 	constructor(file: string, version: unknown) {
@@ -63,12 +64,16 @@ function emptyRecord(): StudyGoalsRecord {
 }
 
 function readJson(file: string): unknown {
-	try {
-		return JSON.parse(fs.readFileSync(file, "utf-8"));
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-		throw err;
+	const stored = readStoredFile(file, JSON.parse);
+	if (!stored) return undefined;
+	const name = path.basename(file);
+	if (name === "goals.json" || name === "evidence.json") {
+		const version = stored.value?.version ?? 1;
+		if (version <= STUDY_GOALS_SCHEMA_VERSION) {
+			backupStoredFile(file, stored.text, version < STUDY_GOALS_SCHEMA_VERSION ? version : undefined);
+		}
 	}
+	return stored.value;
 }
 
 function checkVersion(file: string, raw: { version?: unknown }): void {

@@ -33,6 +33,8 @@
 import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
+	StoredDataCorruptError,
+	assertSettingsWritable,
 	allSegmentPaths,
 	clampChatLevel,
 	clampModelsLevels,
@@ -67,6 +69,11 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	const parsed = parser(body);
 	if (!parsed.ok) {
 		return Response.json({ error: parsed.error }, { status: 400 });
+	}
+	try { assertSettingsWritable(); }
+	catch (error) {
+		if (error instanceof StoredDataCorruptError) return Response.json({ error: error.message }, { status: 409 });
+		throw error;
 	}
 	// Compare against the same record that this whole-section write replaces.
 	const record = readSettingsRecord() ?? { version: 1 };

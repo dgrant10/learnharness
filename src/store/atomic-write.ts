@@ -13,7 +13,7 @@
  *
  * Limits:
  *  - The rename path protects against process interruption during writes.
- *    The folder is not fsynced: this is not a power-loss durability guarantee.
+ *    The containing directory is also fsynced where the OS supports it.
  *  - No locking: two writers of one file still race, and the last one wins.
  *  - Windows refuses to rename over files another process holds open
  *    (antivirus, the Search indexer, backup tools). The rename is retried for
@@ -36,8 +36,9 @@ const TEMP_MARKER = ".tmp-";
 const RENAME_RETRY_MS = 100;
 
 /** Replace `file` with `text` (UTF-8). Throws on failure, with the old file
- *  untouched, except when the in-place fallback fails midway: then the temp
- *  file beside it keeps the complete new bytes. */
+ *  untouched before rename. If the directory sync fails after rename, the
+ *  new bytes are visible but their durability is unconfirmed. If the in-place
+ *  fallback fails midway, the temp file keeps the complete new bytes. */
 export function writeFileAtomicSync(file: string, text: string, options?: { mode?: number; allowInPlaceFallback?: boolean }): void {
 	const tmp = `${file}${TEMP_MARKER}${randomUUID()}`;
 	let target: number;
@@ -51,10 +52,13 @@ export function writeFileAtomicSync(file: string, text: string, options?: { mode
 			fs.closeSync(fd);
 		}
 		// `file` goes to renameSync exactly as given: test fault hooks match on it.
-		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) return;
+		if (renameRetryingSync(tmp, file, options?.allowInPlaceFallback ?? false)) {
+			syncParentDirectory(file);
+			return;
+		}
 		target = fs.openSync(file, "w"); // held past the retry: save in place, as before #403
 	} catch (error) {
-		removeTemp(tmp); // the target was not touched
+		removeTemp(tmp);
 		throw error;
 	}
 	try {
@@ -64,6 +68,14 @@ export function writeFileAtomicSync(file: string, text: string, options?: { mode
 	}
 	console.warn(`[store] ${file} is held open by another program; saved it in place`);
 	removeTemp(tmp);
+}
+
+export function syncParentDirectory(file: string): void {
+	// Windows does not expose directory handles through Node openSync.
+	if (process.platform === "win32") return;
+	const fd = fs.openSync(path.dirname(file), "r");
+	try { fs.fsyncSync(fd); }
+	finally { fs.closeSync(fd); }
 }
 
 /** Delete temp files that crashes left beside `file`. Call it after deleting `file`,

@@ -148,7 +148,9 @@ describe("Windows sharing violations: per-writer compatibility policy (modeled)"
 			Object.defineProperty(process, "platform", { value: "win32" });
 			t.after(() => Object.defineProperty(process, "platform", platform));
 			let attempted: string | undefined;
-			const rename = t.mock.method(fs, "renameSync", (...[_tmp, target]: Parameters<typeof fs.renameSync>) => {
+			const originalRename = fs.renameSync;
+			const rename = t.mock.method(fs, "renameSync", (...[tmp, target]: Parameters<typeof fs.renameSync>) => {
+				if (String(target).includes(path.sep + ".backups" + path.sep)) return originalRename(tmp, target);
 				attempted = String(target);
 				throw Object.assign(new Error("modeled sharing violation"), { code: "EACCES" });
 			});

@@ -20,30 +20,24 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { GRAPH_FORMAT_FILE } from "../../config.ts";
+import { GRAPH_FORMAT_FILE, LEDGER_FILES, POSITIONS_FILE, RENDER_SETTINGS_FILE, SOURCES_FILE, SOURCE_ORGANIZATION_FILE } from "../../config.ts";
 import { CURRENT_GRAPH_FORMAT_VERSION } from "../core/contracts/graph.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { backupStoredFile, parseJsonLines, readStoredFile, readStoredJson } from "./stored-data.ts";
 
 function stampedVersion(): number | null {
-	let raw: string;
-	try {
-		raw = fs.readFileSync(GRAPH_FORMAT_FILE, "utf-8");
-	} catch {
-		return null; // no sidecar — the lazy-v1 pre-stamp world
-	}
-	try {
-		const parsed = JSON.parse(raw) as { version?: unknown };
-		return typeof parsed.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
-	} catch {
-		return null; // corrupt sidecar reads as unstamped (v1), not fatal
-	}
+	const parsed = readStoredJson(GRAPH_FORMAT_FILE) as { version?: unknown } | undefined;
+	return typeof parsed?.version === "number" && Number.isInteger(parsed.version) ? parsed.version : null;
 }
 
 /** READ-SIDE GUARD: throws when the data dir was written by a NEWER build.
  *  Called by every graph-family read — never writes (the golden fixtures
  *  pin reads as byte-identical). */
 export function assertGraphFormat(): void {
-	const v = stampedVersion();
+	requireSupportedVersion(stampedVersion());
+}
+
+function requireSupportedVersion(v: number | null): void {
 	if (v !== null && v > CURRENT_GRAPH_FORMAT_VERSION) {
 		throw new Error(
 			`Graph data is stamped with format version ${v}, but this build understands only ${CURRENT_GRAPH_FORMAT_VERSION}. ` +
@@ -55,7 +49,13 @@ export function assertGraphFormat(): void {
 /** WRITE-SIDE STAMP: creates the sidecar on the first graph-family write
  *  (lazy); afterwards a no-op existence-wise. Callers keep their own mkdir. */
 export function ensureGraphFormat(): void {
-	if (stampedVersion() !== null) return;
+	const version = stampedVersion();
+	requireSupportedVersion(version);
+	if (version === CURRENT_GRAPH_FORMAT_VERSION) return;
+	for (const file of [...Object.values(LEDGER_FILES), SOURCES_FILE, SOURCE_ORGANIZATION_FILE, RENDER_SETTINGS_FILE, POSITIONS_FILE, GRAPH_FORMAT_FILE]) {
+		const stored = readStoredFile(file, file.endsWith(".jsonl") ? parseJsonLines : JSON.parse);
+		if (stored) backupStoredFile(file, stored.text, version ?? 1);
+	}
 	fs.mkdirSync(path.dirname(GRAPH_FORMAT_FILE), { recursive: true });
 	writeFileAtomicSync(GRAPH_FORMAT_FILE, JSON.stringify({ version: CURRENT_GRAPH_FORMAT_VERSION }, null, "\t") + "\n", { allowInPlaceFallback: true });
 }

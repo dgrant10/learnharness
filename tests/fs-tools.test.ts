@@ -303,7 +303,7 @@ describe("quarantined answer keys (_answer-keys) are off-limits", () => {
 			await fs.rm(home, { recursive: true, force: true });
 		}
 	}
-	const denied = /Access denied: .* is a protected location/;
+	const denied = /Access denied: .* is a quarantined answer key, kept for a later mock exam/;
 	const examRel = "Archive/Courses/CS 101/_exams/midterm-1";
 
 	it("isSensitivePath matches the segment in any case, not lookalikes", () => {
@@ -314,6 +314,7 @@ describe("quarantined answer keys (_answer-keys) are off-limits", () => {
 		assert.equal(isSensitivePath(path.join(os.tmpdir(), "elsewhere", "_answer-keys", "k.md"), home), true);
 		assert.equal(isSensitivePath(path.join(home, "a", "_answer-keys-notes", "k.md"), home), false);
 		assert.equal(isSensitivePath(path.join(home, "a", "answer-keys", "k.md"), home), false);
+		assert.equal(isSensitivePath(path.join(home, "a", "_answer-key\u017f", "k.md"), home), true, "NFKC folds long s");
 	});
 
 	it("read refuses direct, relative-segment, and symlinked paths", async () => {

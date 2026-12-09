@@ -94,10 +94,12 @@ const SENSITIVE_HOME_PATHS = [
  */
 export const ANSWER_KEY_DIR_NAME = "_answer-keys";
 
-function hasAnswerKeySegment(file: string): boolean {
+export function hasAnswerKeySegment(file: string): boolean {
 	// Windows ignores trailing dots/spaces in a name, so "_answer-keys." is the same folder.
+	// NFKC folds compatibility lookalikes (e.g. long s) before the compare; the
+	// realpath check in checkedSourcePath remains the backstop for on-disk names.
 	const trim = process.platform === "win32" ? (s: string) => s.replace(/[. ]+$/, "") : (s: string) => s;
-	return file.split(/[\\/]+/).some((segment) => trim(segment).toLowerCase() === ANSWER_KEY_DIR_NAME);
+	return file.split(/[\\/]+/).some((segment) => trim(segment.normalize("NFKC")).toLowerCase() === ANSWER_KEY_DIR_NAME);
 }
 
 /** Templates are deliberately included: their names do not guarantee safe contents. */
@@ -122,7 +124,8 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
 
 /** String-only check, also usable with synthetic home/credential locations.
  *  The runtime guard below additionally resolves both sources and protected roots.
- *  Only credentials are app-private denials: learning data remains readable. */
+ *  Denials cover credentials and quarantined answer keys (_answer-keys);
+ *  other learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
 	return ENV_FILE.test(path.basename(file)) || hasAnswerKeySegment(file) ||
@@ -181,15 +184,21 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 }
 
 function checkedSourcePath(absolute: string, denied: (absolute: string) => boolean): string {
-	const refuse = () => {
+	const refuse = (target: string) => {
+		if (hasAnswerKeySegment(comparisonPath(target))) {
+			throw new Error(
+				`Access denied: ${absolute} is a quarantined answer key, kept for a later mock exam and not available during study. ` +
+				"Do not look for copies or ask the learner to paste it. Teach and quiz from the study materials instead.",
+			);
+		}
 		throw new Error(
 			`Access denied: ${absolute} is a protected location. Learner file tools cannot open it. ` +
 			"Do not paste credentials or private transcripts into chat. Use another source or a manually reviewed, non-sensitive excerpt.",
 		);
 	};
-	if (denied(absolute)) refuse();
+	if (denied(absolute)) refuse(absolute);
 	const real = realOrMissing(absolute);
-	if (denied(real)) refuse();
+	if (denied(real)) refuse(real);
 	return real;
 }
 

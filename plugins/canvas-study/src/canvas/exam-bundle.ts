@@ -121,7 +121,12 @@ export function loadLocalCourseBundle(courseDir: string): CourseBundle {
   const modules = readJsonIfExists<CanvasModule[]>(path.join(rawDir, "modules.json"), []);
   const assignments = readJsonIfExists<CanvasAssignment[]>(path.join(rawDir, "assignments.json"), []);
   const announcements = readJsonIfExists<CanvasAnnouncement[]>(path.join(rawDir, "announcements.json"), []);
-  const pagesFull = readJsonIfExists<CanvasPage[] | null>(path.join(rawDir, "pages_full.json"), null);
+  const studyPagesFull = readJsonIfExists<CanvasPage[] | null>(path.join(rawDir, "pages_full.json"), null);
+  const keyPagesFull = readJsonIfExists<CanvasPage[]>(rawAnswerKeyPagesPath(rawDir), []);
+  const pagesFull =
+    Array.isArray(studyPagesFull) || (Array.isArray(keyPagesFull) && keyPagesFull.length > 0)
+      ? [...(Array.isArray(studyPagesFull) ? studyPagesFull : []), ...(Array.isArray(keyPagesFull) ? keyPagesFull : [])]
+      : null;
   const pagesIndex = readJsonIfExists<CanvasPage[]>(path.join(rawDir, "pages_index.json"), []);
   const files = readJsonIfExists<CanvasFile[]>(path.join(rawDir, "files.json"), []);
   const folders = readJsonIfExists<CanvasFolder[]>(path.join(rawDir, "folders.json"), []);
@@ -262,14 +267,96 @@ function pageKey(p: CanvasPage): string {
   return p.url || p.title || "";
 }
 
-/** Move a file left in a study folder by an earlier (pre-quarantine) sync into the quarantine. */
-function moveIntoQuarantine(from: string, to: string): void {
-  for (const [src, dest] of [[from, to], [`${from}.md`, `${to}.md`]] as const) {
-    if (!fs.existsSync(src)) continue;
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    if (fs.existsSync(dest)) fs.rmSync(src, { force: true });
-    else fs.renameSync(src, dest);
+/** Answer-key page bodies from the raw snapshot live here, never in `_raw/pages_full.json`. */
+function rawAnswerKeyPagesPath(rawDir: string): string {
+  return path.join(rawDir, ANSWER_KEY_DIR_NAME, "pages_full.json");
+}
+
+function isAnswerKeyPage(p: CanvasPage): boolean {
+  return answerKeyMatch({ title: p.title || p.url }) !== null;
+}
+
+/**
+ * Write the raw page snapshot so study agents can grep `_raw/` safely:
+ * answer-key pages (with bodies) go to `_raw/_answer-keys/pages_full.json`,
+ * everything else to `_raw/pages_full.json`. Existing quarantined pages are
+ * kept unless the same page is present in `pages`.
+ */
+export function writeRawPages(rawDir: string, pages: CanvasPage[]): void {
+  const keyPath = rawAnswerKeyPagesPath(rawDir);
+  const previousKeys = readJsonIfExists<CanvasPage[]>(keyPath, []);
+  const study = pages.filter((p) => !isAnswerKeyPage(p));
+  const fresh = pages.filter(isAnswerKeyPage);
+  const freshKeys = new Set(fresh.map(pageKey));
+  const keys = [...(Array.isArray(previousKeys) ? previousKeys : []).filter((p) => !freshKeys.has(pageKey(p))), ...fresh];
+  fs.mkdirSync(rawDir, { recursive: true });
+  fs.writeFileSync(path.join(rawDir, "pages_full.json"), JSON.stringify(study, null, 2));
+  if (keys.length > 0) {
+    fs.mkdirSync(path.dirname(keyPath), { recursive: true });
+    fs.writeFileSync(keyPath, JSON.stringify(keys, null, 2));
   }
+}
+
+function moveOne(src: string, dest: string): void {
+  if (!fs.existsSync(src)) return;
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (fs.existsSync(dest)) fs.rmSync(src, { force: true });
+  else fs.renameSync(src, dest);
+}
+
+/** Move a key (and its companion .md) from a study folder, or the course-wide quarantine, into the exam quarantine. */
+function moveIntoQuarantine(sources: string[], to: string): void {
+  for (const from of sources) {
+    moveOne(from, to);
+    moveOne(`${from}.md`, `${to}.md`);
+  }
+}
+
+function walkFilesSync(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name.toLowerCase() === ANSWER_KEY_DIR_NAME) continue;
+      out.push(...walkFilesSync(full));
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+/**
+ * Course-wide sweep run on every sync: re-quarantines answer keys left in
+ * study folders by syncs made before quarantine existed (or outside the
+ * current exam's scope). Files/ and Pages/ entries move to
+ * `<course>/_answer-keys/{Files,Pages}/`; answer-key bodies in
+ * `_raw/pages_full.json` move to `_raw/_answer-keys/pages_full.json`.
+ * Returns the names it moved.
+ */
+export function sweepCourseAnswerKeys(courseDir: string): string[] {
+  const moved: string[] = [];
+  const courseQuarantine = path.join(courseDir, ANSWER_KEY_DIR_NAME);
+  const filesDir = path.join(courseDir, "Files");
+  for (const file of walkFilesSync(filesDir)) {
+    const rel = path.relative(filesDir, file);
+    const folder = path.dirname(rel) === "." ? "" : path.dirname(rel).split(path.sep).join("/");
+    if (answerKeyMatch({ display_name: path.basename(file), folderPath: folder }) === null) continue;
+    moveOne(file, path.join(courseQuarantine, "Files", rel));
+    moved.push(path.basename(file));
+  }
+  const pagesDir = path.join(courseDir, "Pages");
+  for (const file of walkFilesSync(pagesDir)) {
+    const title = path.basename(file).replace(/\.md$/i, "");
+    if (answerKeyMatch({ title }) === null) continue;
+    moveOne(file, path.join(courseQuarantine, "Pages", path.relative(pagesDir, file)));
+    moved.push(`${title} (wiki page)`);
+  }
+  const rawDir = path.join(courseDir, "_raw");
+  const rawPages = readJsonIfExists<CanvasPage[] | null>(path.join(rawDir, "pages_full.json"), null);
+  if (Array.isArray(rawPages) && rawPages.some(isAnswerKeyPage)) writeRawPages(rawDir, rawPages);
+  return moved;
 }
 
 async function resolveCourseReferencesAndFiles(
@@ -519,8 +606,15 @@ async function fetchLiveCourseBundle(
   fs.writeFileSync(path.join(rawDir, "modules.json"), JSON.stringify(modulesRes.data, null, 2));
   fs.writeFileSync(path.join(rawDir, "assignments.json"), JSON.stringify(assignmentsRes.data, null, 2));
   fs.writeFileSync(path.join(rawDir, "announcements.json"), JSON.stringify(announcementsRes.data, null, 2));
-  fs.writeFileSync(path.join(rawDir, "pages_index.json"), JSON.stringify(pagesRes.data, null, 2));
-  fs.writeFileSync(path.join(rawDir, "pages_full.json"), JSON.stringify(resolvedRefs.pages, null, 2));
+  fs.writeFileSync(
+    path.join(rawDir, "pages_index.json"),
+    JSON.stringify(
+      pagesRes.data.map((p) => (isAnswerKeyPage(p) ? { ...p, body: undefined } : p)),
+      null,
+      2,
+    ),
+  );
+  writeRawPages(rawDir, resolvedRefs.pages);
   fs.writeFileSync(path.join(rawDir, "files.json"), JSON.stringify(resolvedRefs.files, null, 2));
   fs.writeFileSync(path.join(rawDir, "folders.json"), JSON.stringify(foldersRes.data, null, 2));
   fs.writeFileSync(path.join(rawDir, "quizzes.json"), JSON.stringify(quizzesRes.data, null, 2));
@@ -552,6 +646,7 @@ function formatExamBriefMarkdown(params: {
   fileRecords: ScopedFileRecord[];
   pagePaths: Map<string, string>;
   answerKeyPageIds: Set<string>;
+  sweptAnswerKeys: string[];
   mode: string;
   generatedAt: string;
 }): string {
@@ -685,6 +780,7 @@ function formatExamBriefMarkdown(params: {
   const quarantinedNames = [
     ...quarantinedFiles.map((f) => f.name),
     ...quarantinedPages.map((p) => `${p.title || p.url} (wiki page)`),
+    ...params.sweptAnswerKeys.map((name) => `${name} (moved out of study folders from an earlier sync)`),
   ];
   if (quarantinedNames.length > 0) {
     lines.push(
@@ -945,8 +1041,11 @@ export async function syncExamBundle(
       courseDir = fallback.courseDir;
       rawDir = fallback.rawDir;
       courseBundle = loadLocalCourseBundle(courseDir);
-      const errMsg = err instanceof Error ? err.message : String(err);
-      extraUncertainties.push(`Live Canvas refresh failed (${errMsg}); used cached _raw/ snapshot.`);
+      extraUncertainties.push(
+        err instanceof CanvasAuthExpiredError
+          ? "Canvas sign-in is missing or expired; used cached _raw/ snapshot."
+          : "Live Canvas refresh failed; used cached _raw/ snapshot.",
+      );
     }
   } else {
     const snap = findLocalMatch(course);
@@ -1008,7 +1107,8 @@ export async function syncExamBundle(
     const answerKey = answerKeyMatch({ ...fileObj, folderPath: folderRel }) !== null;
     const studyPath = path.join(courseDir, "Files", sanitizedFolder, fileName);
     const destPath = answerKey ? path.join(quarantineDir, "Files", sanitizedFolder, fileName) : studyPath;
-    return { sanitizedFolder, fileName, answerKey, studyPath, destPath };
+    const coursePath = path.join(courseDir, ANSWER_KEY_DIR_NAME, "Files", sanitizedFolder, fileName);
+    return { sanitizedFolder, fileName, answerKey, studyPath, coursePath, destPath };
   };
 
   const fileResults = new Map<number, { status: string; destPath: string }>();
@@ -1022,8 +1122,8 @@ export async function syncExamBundle(
 
     await runConcurrent(resolution.files, 6, async (fileObj) => {
       signal?.throwIfAborted();
-      const { answerKey, studyPath, destPath } = localPathFor(fileObj);
-      if (answerKey) moveIntoQuarantine(studyPath, destPath);
+      const { answerKey, studyPath, coursePath, destPath } = localPathFor(fileObj);
+      if (answerKey) moveIntoQuarantine([studyPath, coursePath], destPath);
       const cacheKey = path.relative(courseDir, destPath);
       const cachedEntry = cache[cacheKey];
       const downloadUrl =
@@ -1065,8 +1165,8 @@ export async function syncExamBundle(
 
   let filesConverted = 0;
   const fileRecords: ScopedFileRecord[] = resolution.files.map((fileObj) => {
-    const { sanitizedFolder, fileName, answerKey, studyPath, destPath: expectedLocalPath } = localPathFor(fileObj);
-    if (answerKey) moveIntoQuarantine(studyPath, expectedLocalPath);
+    const { sanitizedFolder, fileName, answerKey, studyPath, coursePath, destPath: expectedLocalPath } = localPathFor(fileObj);
+    if (answerKey) moveIntoQuarantine([studyPath, coursePath], expectedLocalPath);
     const dlInfo = fileResults.get(fileObj.id);
     const existsOnDisk = fs.existsSync(expectedLocalPath);
     const localPath =
@@ -1112,6 +1212,7 @@ export async function syncExamBundle(
     };
   });
   const answerKeysQuarantined = fileRecords.filter((f) => f.answerKey).length + answerKeyPageIds.size;
+  const sweptAnswerKeys = sweepCourseAnswerKeys(courseDir);
 
   const generatedAt = new Date().toISOString();
   const mode = offlineUsed ? (offline ? "offline" : "offline-fallback") : "live";
@@ -1188,6 +1289,7 @@ export async function syncExamBundle(
       filesSkipped,
       filesConverted,
       answerKeysQuarantined,
+      answerKeysSweptFromStudyFolders: sweptAnswerKeys.length,
       exclusions: resolution.exclusions.length,
       uncertainties: resolution.uncertainties.length,
     },
@@ -1201,6 +1303,7 @@ export async function syncExamBundle(
     fileRecords,
     pagePaths,
     answerKeyPageIds,
+    sweptAnswerKeys,
     mode,
     generatedAt,
   });

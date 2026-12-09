@@ -341,6 +341,14 @@ test("backend activate wires RPC handlers, instructions, tools, and security gua
   assert.match(toolRes.content[0]!.text, /Synced "Exam 1"/);
   assert.equal((toolRes.details as SyncExamResult).exam.slug, "exam-1");
 
+  // Model-facing tool output carries no grades, scores or raw auth error text.
+  for (const name of ["canvas_status", "canvas_list_courses", "canvas_inspect_course"]) {
+    const tool = tools.find((x) => x.name === name)!;
+    const out = await tool.execute(`tc-${name}`, name === "canvas_inspect_course" ? { course: 55 } : {});
+    const serialized = JSON.stringify(out);
+    assert.ok(!/currentScore|currentGrade|"error"|loginId/.test(serialized), `${name}: ${serialized.slice(0, 300)}`);
+  }
+
   cleanup();
   assert.equal(handlers.size, 0);
 });

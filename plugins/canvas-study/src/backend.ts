@@ -22,6 +22,7 @@ import {
 import {
   DEFAULT_CANVAS_STUDY_SETTINGS,
   type CanvasAuthStatus,
+  type CourseSummary,
   type CanvasPluginState,
   type CanvasStudySettings,
   type SyncExamResult,
@@ -143,6 +144,43 @@ function assertObjectInput(input: unknown, label: string): Record<string, unknow
 function isPathInsideRoot(targetPath: string, rootPath: string): boolean {
   const rel = path.relative(rootPath, targetPath);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
+const AUTH_HELP = "Ask the learner to sign in via the Canvas Study panel (Chrome Login or Paste Cookie / cURL).";
+
+/**
+ * Auth status as the model may see it: no raw error text (it can echo
+ * Canvas responses or pasted input), only a short state.
+ */
+export function modelSafeAuth(auth: CanvasAuthStatus): {
+  authenticated: boolean;
+  authMode: CanvasAuthStatus["authMode"];
+  baseUrl: string;
+  status: "ok" | "not-configured" | "needs-sign-in";
+  userName?: string;
+} {
+  const status = auth.authenticated && !auth.error ? "ok" : auth.authMode === "none" ? "not-configured" : "needs-sign-in";
+  return {
+    authenticated: auth.authenticated,
+    authMode: auth.authMode,
+    baseUrl: auth.baseUrl,
+    status,
+    ...(auth.userName ? { userName: auth.userName } : {}),
+  };
+}
+
+/** Course fields the model may see: no scores or grades. */
+export function modelSafeCourse(course: CourseSummary): Omit<CourseSummary, "currentScore" | "currentGrade"> {
+  const { currentScore: _score, currentGrade: _grade, ...rest } = course;
+  return rest;
+}
+
+/** Replace auth failures (whose messages may carry Canvas response text) with a short status. */
+function modelSafeError(err: unknown): Error {
+  if (err instanceof CanvasAuthExpiredError) {
+    return new Error(`Canvas sign-in is missing or expired. ${AUTH_HELP}`);
+  }
+  return err instanceof Error ? err : new Error(String(err));
 }
 
 function formatSyncSummaryText(result: SyncExamResult): string {
@@ -387,7 +425,7 @@ export function activate(ctx: PluginBackendContext): () => void {
         async execute(_toolCallId, _params, signal) {
           assertActive();
           signal?.throwIfAborted();
-          const auth = await refreshAuthStatus(true);
+          const auth = modelSafeAuth(await refreshAuthStatus(true));
           const payload = {
             auth,
             archiveDir: expandHome(settings.archiveDir),
@@ -399,9 +437,9 @@ export function activate(ctx: PluginBackendContext): () => void {
                 type: "text",
                 text: [
                   `Canvas Status (${auth.baseUrl}): ${auth.authenticated ? `authenticated via ${auth.authMode}` : "not authenticated"}`,
-                  auth.userName ? `User: ${auth.userName}${auth.loginId ? ` (${auth.loginId})` : ""}` : null,
+                  auth.userName ? `User: ${auth.userName}` : null,
                   `Archive Dir: ${payload.archiveDir}`,
-                  auth.error ? `Warning: ${auth.error}` : null,
+                  auth.status === "ok" ? null : `Sign-in needed. ${AUTH_HELP}`,
                 ]
                   .filter(Boolean)
                   .join("\n"),
@@ -421,22 +459,26 @@ export function activate(ctx: PluginBackendContext): () => void {
         name: "canvas_list_courses",
         label: "List Canvas Courses",
         description:
-          "List enrolled and locally archived Canvas courses with IDs, course codes, terms, and current grades.",
+          "List enrolled and locally archived Canvas courses with IDs, course codes, and terms.",
         parameters: listCoursesParams,
         async execute(_toolCallId, params, signal) {
           assertActive();
           signal?.throwIfAborted();
           if (params.refresh || state.courses.length === 0) {
-            await refreshCourses();
+            try {
+              await refreshCourses();
+            } catch (err) {
+              throw modelSafeError(err);
+            }
           }
-          const courses = state.courses;
+          const courses = state.courses.map(modelSafeCourse);
           const summary =
             courses.length === 0
               ? "No Canvas courses found."
               : courses
                   .map(
                     (c) =>
-                      `- [${c.id}] ${c.courseCode ? `${c.courseCode}: ` : ""}${c.name}${c.term ? ` (${c.term})` : ""}${c.currentScore !== null ? ` — ${c.currentScore}%` : ""}`,
+                      `- [${c.id}] ${c.courseCode ? `${c.courseCode}: ` : ""}${c.name}${c.term ? ` (${c.term})` : ""}`,
                   )
                   .join("\n");
           return {
@@ -463,7 +505,12 @@ export function activate(ctx: PluginBackendContext): () => void {
         async execute(_toolCallId, params, signal) {
           assertActive();
           signal?.throwIfAborted();
-          const { inspected } = await refreshExamsForCourse(params.course);
+          let inspected: Awaited<ReturnType<typeof refreshExamsForCourse>>["inspected"];
+          try {
+            ({ inspected } = await refreshExamsForCourse(params.course));
+          } catch (err) {
+            throw modelSafeError(err);
+          }
           const examLines = inspected.exams.length
             ? inspected.exams.map(
                 (e) =>
@@ -479,7 +526,7 @@ export function activate(ctx: PluginBackendContext): () => void {
           ].join("\n");
           return {
             content: [{ type: "text", text }],
-            details: inspected,
+            details: { ...inspected, course: modelSafeCourse(inspected.course) },
           };
         },
       };
@@ -505,7 +552,12 @@ export function activate(ctx: PluginBackendContext): () => void {
         async execute(_toolCallId, params, signal) {
           assertActive();
           signal?.throwIfAborted();
-          const { result } = await executeExamSync(params);
+          let result: SyncExamResult;
+          try {
+            ({ result } = await executeExamSync(params));
+          } catch (err) {
+            throw modelSafeError(err);
+          }
           return {
             content: [{ type: "text", text: formatSyncSummaryText(result) }],
             details: result,

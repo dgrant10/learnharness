@@ -31,6 +31,19 @@ test("answerKeyMatch flags solutions, answer keys, answers and bare 'key' names"
     ["HW3-key.pdf", "key"],
     ["midterm2key.pdf", "key"],
     ["KEY.pdf", "key"],
+    ["Exam 2 Answer.pdf", "answer"],
+    ["HW3_sol.pdf", "solution"],
+    ["HW3 Soln.pdf", "solution"],
+    ["Midterm Sol.pdf", "solution"],
+    ["HW_Solved.pdf", "solution"],
+    ["Exam1_ans.pdf", "answer"],
+    ["Exam2Answers.pdf", "answers"],
+    ["AnswerKey.pdf", "answer key"],
+    ["Midterm Key v2.pdf", "key"],
+    ["Quiz 3 key (rev).pdf", "key"],
+    ["Key - Final Exam.pdf", "key"],
+    ["practice key.pdf", "key"],
+    ["Homework 4 Keys.pdf", "key"],
   ];
   for (const [name, label] of positives) {
     assert.equal(answerKeyMatch({ display_name: name }), label, name);
@@ -50,7 +63,19 @@ test("answerKeyMatch leaves study terms and lookalike words alone", () => {
     "Keyboard Shortcuts.pdf",
     "Monkey Patching.pdf",
     "Keynote Lecture.pptx",
-    "Answer the questions.docx",
+    "Key Formulas.pdf",
+    "Key Equations.pdf",
+    "Key Vocabulary.docx",
+    "Key Dates.pdf",
+    "Keys to Success.pdf",
+    "Public Key Cryptography.pptx",
+    "Public Key.pdf",
+    "Encryption Keys lecture.pptx",
+    "Primary keys in SQL.pdf",
+    "Primary keys.pdf",
+    "Midterm Key Concepts.pdf",
+    "Solar System.pdf",
+    "Ansible Intro.pdf",
     "Solving Recurrences.pdf",
     "Midterm Study Guide.pdf",
     "Practice Final.pdf",
@@ -59,6 +84,10 @@ test("answerKeyMatch leaves study terms and lookalike words alone", () => {
     assert.equal(isAnswerKey({ display_name: name, folderPath: "Lectures" }), false, name);
   }
   assert.equal(isAnswerKey({}), false);
+  // Bare "key" in a folder name is never enough; explicit solution words in a folder still are.
+  assert.equal(isAnswerKey({ display_name: "Lecture 1.pdf", folderPath: "Week 7 - Public Key Crypto" }), false);
+  assert.equal(isAnswerKey({ display_name: "Lecture 1.pdf", folderPath: "Exam Key" }), false);
+  assert.equal(isAnswerKey({ display_name: "Exam 1.pdf", folderPath: "Exams/Solved" }), true);
 });
 
 /** Offline fixture: a midterm, study files, answer keys left in Files/ by an
@@ -205,4 +234,98 @@ test("live sync downloads answer keys straight into the quarantine (mocked Canva
   );
   assert.equal(result.answerKeysQuarantined, 1);
   assert.ok(requested.every((u) => u.startsWith(base)));
+});
+
+/** Recursive text search that skips `_answer-keys` folders, mirroring the core learner grep. */
+function grepCourse(dir: string, needle: string): string[] {
+  const hits: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.toLowerCase() === ANSWER_KEY_DIR_NAME) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) hits.push(...grepCourse(full, needle));
+    else if (entry.isFile() && fs.readFileSync(full, "utf8").includes(needle)) hits.push(full);
+  }
+  return hits;
+}
+
+test("solution page bodies never land in readable _raw/ files (offline legacy snapshot)", async (t) => {
+  const archiveDir = tempArchive(t);
+  const { courseDir } = writeOfflineCourse(archiveDir);
+  // The legacy fixture keeps the solution body in _raw/pages_full.json and Pages/.
+  assert.ok(grepCourse(courseDir, "Q1: 42").length > 0);
+
+  await syncExamBundle(null, { course: "CS 314", examQuery: "Midterm", archiveDir, offline: true });
+
+  assert.deepEqual(grepCourse(courseDir, "Q1: 42"), []);
+  const rawPages = JSON.parse(fs.readFileSync(path.join(courseDir, "_raw", "pages_full.json"), "utf8"));
+  assert.deepEqual(rawPages.map((p: { title: string }) => p.title), ["Midterm Review"]);
+  const keyRaw = JSON.parse(fs.readFileSync(path.join(courseDir, "_raw", ANSWER_KEY_DIR_NAME, "pages_full.json"), "utf8"));
+  assert.deepEqual(keyRaw.map((p: { title: string }) => p.title), ["Midterm Review Solutions"]);
+
+  // A second offline sync still resolves the quarantined page from the split snapshot.
+  const again = await syncExamBundle(null, { course: "CS 314", examQuery: "Midterm", archiveDir, offline: true });
+  const manifest = JSON.parse(fs.readFileSync(again.manifestPath, "utf8"));
+  assert.ok(manifest.pages.some((p: { title: string; answerKey: boolean }) => p.title === "Midterm Review Solutions" && p.answerKey));
+  assert.deepEqual(grepCourse(courseDir, "Q1: 42"), []);
+});
+
+test("live sync writes solution page bodies only under _answer-keys (mocked Canvas, no network)", async (t) => {
+  const archiveDir = tempArchive(t);
+  const base = "https://canvas.test";
+  const json = (body: unknown) =>
+    new Response(`while(1);${JSON.stringify(body)}`, { status: 200, headers: { "content-type": "application/json" } });
+  const mockFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (!url.startsWith(base)) throw new Error(`unexpected host: ${url}`);
+    if (/\/api\/v1\/courses\?|\/api\/v1\/courses$/.test(url)) {
+      return json([{ id: 56, name: "Databases", course_code: "CS 430", term: { name: "Fall 2026" } }]);
+    }
+    if (url.includes("/courses/56/assignments")) {
+      return json([{ id: 90, name: "Midterm", due_at: "2026-10-01T23:59:00Z", points_possible: 100, description: "Covers Module 1" }]);
+    }
+    if (url.includes("/courses/56/pages/practice-final-solutions")) {
+      return json({ url: "practice-final-solutions", title: "Practice Final - Solutions", body: "<p>SECRET-ANSWER-77</p>", updated_at: "2026-09-20T00:00:00Z" });
+    }
+    if (url.includes("/courses/56/pages/midterm-review")) {
+      return json({ url: "midterm-review", title: "Midterm Review", body: "<p>Study joins</p>", updated_at: "2026-09-20T00:00:00Z" });
+    }
+    if (url.includes("/courses/56/pages")) {
+      return json([
+        { url: "practice-final-solutions", title: "Practice Final - Solutions", updated_at: "2026-09-20T00:00:00Z" },
+        { url: "midterm-review", title: "Midterm Review", updated_at: "2026-09-20T00:00:00Z" },
+      ]);
+    }
+    return json([]);
+  };
+  const client = new CanvasClient({ baseUrl: base, token: "test-token", fetchImpl: mockFetch, retryBaseDelayMs: 1 });
+
+  const result = await syncExamBundle(client, { course: "CS 430", examQuery: "Midterm", archiveDir });
+  assert.equal(result.offlineUsed, false);
+  assert.deepEqual(grepCourse(result.course.dir, "SECRET-ANSWER-77"), []);
+  const keyRaw = fs.readFileSync(path.join(result.course.dir, "_raw", ANSWER_KEY_DIR_NAME, "pages_full.json"), "utf8");
+  assert.match(keyRaw, /SECRET-ANSWER-77/);
+  assert.ok(grepCourse(result.course.dir, "Study joins").length > 0, "study pages stay readable");
+});
+
+test("sync re-quarantines answer keys from earlier syncs that are outside the current exam scope", async (t) => {
+  const archiveDir = tempArchive(t);
+  const { courseDir, filesDir } = writeOfflineCourse(archiveDir);
+  fs.mkdirSync(path.join(filesDir, "Old"), { recursive: true });
+  fs.writeFileSync(path.join(filesDir, "Old", "Quiz 9 Key.pdf"), "%PDF-1.4 old key");
+  fs.writeFileSync(path.join(filesDir, "Old", "Public Key Cryptography.pdf"), "%PDF-1.4 lecture");
+  fs.writeFileSync(path.join(courseDir, "Pages", "Lab 2 Answers.md"), "# Lab 2 Answers\nA: 7\n");
+
+  const result = await syncExamBundle(null, { course: "CS 314", examQuery: "Midterm", archiveDir, offline: true });
+
+  const courseQuarantine = path.join(courseDir, ANSWER_KEY_DIR_NAME);
+  assert.equal(fs.existsSync(path.join(filesDir, "Old", "Quiz 9 Key.pdf")), false);
+  assert.ok(fs.existsSync(path.join(courseQuarantine, "Files", "Old", "Quiz 9 Key.pdf")));
+  assert.ok(fs.existsSync(path.join(filesDir, "Old", "Public Key Cryptography.pdf")), "study material stays");
+  assert.equal(fs.existsSync(path.join(courseDir, "Pages", "Lab 2 Answers.md")), false);
+  assert.ok(fs.existsSync(path.join(courseQuarantine, "Pages", "Lab 2 Answers.md")));
+  const withheld = withheldNames(fs.readFileSync(result.briefPath, "utf8"));
+  assert.match(withheld, /Quiz 9 Key\.pdf \(moved out of study folders/);
+  assert.match(withheld, /Lab 2 Answers \(wiki page\) \(moved out of study folders/);
+  const manifest = JSON.parse(fs.readFileSync(result.manifestPath, "utf8"));
+  assert.equal(manifest.stats.answerKeysSweptFromStudyFolders, 2);
 });

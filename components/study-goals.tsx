@@ -135,7 +135,7 @@ export function StudyGoalsScreen() {
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6">
 					{error && <p role="alert" className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">{error}</p>}
-					{view?.warnings?.map((warning) => <p key={warning} role="status" data-testid="study-warning" className="rounded-md border border-amber-500/40 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">{warning}</p>)}
+					{view?.warnings?.map((warning) => <p key={warning} role="status" data-testid="study-warning" className="rounded-md border border-warning/40 px-3 py-2 text-sm text-warning">{warning}</p>)}
 					{adding && <AddExam tz={tz} onCancel={() => setAdding(false)} onDone={async () => { setAdding(false); await refresh(); }} />}
 					{!view ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : (
 						<>

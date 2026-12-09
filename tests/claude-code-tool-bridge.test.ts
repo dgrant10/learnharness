@@ -76,7 +76,7 @@ test("rejects requests without the bearer token", async (t) => {
 
 test("binds 127.0.0.1", async (t) => {
 	const original = net.Server.prototype.listen;
-	let bound: ReturnType<net.Server["address"]>;
+	let bound: ReturnType<net.Server["address"]> = null;
 	t.mock.method(net.Server.prototype, "listen", function (this: net.Server, ...args: unknown[]) {
 		this.once("listening", () => { bound = this.address(); });
 		return Reflect.apply(original, this, args);

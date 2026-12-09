@@ -94,14 +94,24 @@ it("malformed, oversized and failed streams refuse before metadata writes", asyn
 	assert.equal(fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"), before);
 });
 
-it("newer/corrupt data refuses reads and writes without overwriting its bytes", async () => {
+it("restores a backup of damaged organization and refuses newer organization", async () => {
 	const before = fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8");
+	const dir = path.dirname(SOURCE_ORGANIZATION_FILE);
+	const backups = path.join(dir, ".backups", "source-organization.json");
+	const newest = fs.readdirSync(backups).sort().at(-1)!;
+	const expected = fs.readFileSync(path.join(backups, newest), "utf8");
 	try {
-		for (const value of ["{", '{"version":2,"folders":[],"placements":{}}']) {
-			fs.writeFileSync(SOURCE_ORGANIZATION_FILE, value);
-			assert.equal((await GET()).status, 500);
-			assert.equal((await change({ action: "create-folder", name: "Do not overwrite", parentId: null })).status, 500);
-			assert.equal(fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"), value);
-		}
+		fs.writeFileSync(SOURCE_ORGANIZATION_FILE, "{");
+		assert.equal((await GET()).status, 200);
+		assert.equal(fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"), expected);
+		const damaged = fs.readdirSync(dir).find(name => name.startsWith("source-organization.json.corrupt-") && !name.endsWith(".restored"));
+		assert.ok(damaged);
+		assert.equal(fs.readFileSync(path.join(dir, damaged), "utf8"), "{");
+
+		const newer = JSON.stringify({ version: 2, folders: [], placements: {} });
+		fs.writeFileSync(SOURCE_ORGANIZATION_FILE, newer);
+		assert.equal((await GET()).status, 500);
+		assert.equal((await change({ action: "create-folder", name: "Do not overwrite", parentId: null })).status, 500);
+		assert.equal(fs.readFileSync(SOURCE_ORGANIZATION_FILE, "utf8"), newer);
 	} finally { fs.writeFileSync(SOURCE_ORGANIZATION_FILE, before); }
 });

@@ -14,22 +14,14 @@ import path from "node:path";
 import { RENDER_SETTINGS_FILE } from "../../config.ts";
 import { DEFAULT_RENDER_SETTINGS, sanitizeRenderSettings, type GraphRenderSettings } from "../core/render-settings.ts";
 import { assertGraphFormat, ensureGraphFormat } from "./graph-format.ts";
+import { prepareStoredWrite, readDerivedJson } from "./stored-data.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
 /** The persisted settings, or null when no file exists yet (first boot). */
 export function readRenderSettings(): GraphRenderSettings | null {
 	assertGraphFormat(); // honest refusal on a newer-stamped data dir
-	let raw: string;
-	try {
-		raw = fs.readFileSync(RENDER_SETTINGS_FILE, "utf-8");
-	} catch {
-		return null; // never booted / unreadable → caller uses defaults
-	}
-	try {
-		return sanitizeRenderSettings(JSON.parse(raw));
-	} catch {
-		return null; // corrupt → defaults, never crash the view
-	}
+	const raw = readDerivedJson(RENDER_SETTINGS_FILE); // damaged with no backup: first-boot defaults, copy preserved
+	return raw === undefined ? null : sanitizeRenderSettings(raw);
 }
 
 /** Persist settings (sanitized). Returns what was written. */
@@ -37,6 +29,7 @@ export function writeRenderSettings(raw: unknown): GraphRenderSettings {
 	const settings = sanitizeRenderSettings(raw);
 	fs.mkdirSync(path.dirname(RENDER_SETTINGS_FILE), { recursive: true });
 	ensureGraphFormat(); // the lazy format stamp (graph-format.ts)
+	prepareStoredWrite(RENDER_SETTINGS_FILE, JSON.parse, { derived: true });
 	writeFileAtomicSync(RENDER_SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
 	return settings;
 }

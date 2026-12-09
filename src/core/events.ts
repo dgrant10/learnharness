@@ -39,6 +39,7 @@ export interface ServerEvents {
 	/** Plugin availability/lifecycle changed; refetch installed packages.
 	 * Explicit false fences community execution before any refetch. */
 	"plugins-changed": { communityEnabled?: boolean };
+	"store-damage": Record<string, never>;
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
 }
@@ -60,6 +61,7 @@ export const SERVER_EVENT_TYPES = [
 	"compaction-changed",
 	"side-chats-changed",
 	"plugins-changed",
+	"store-damage",
 	"plugin-message",
 ] as const satisfies readonly ServerEventType[];
 

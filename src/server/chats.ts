@@ -5,7 +5,8 @@ import {
 	extractionStatuses,
 	isChatExtractionRunning,
 } from "../agent/subagents/extraction.ts";
-import { studyGoalsCaptureBeforeDelete } from "./study-goals.ts";
+import { studyGoalsCaptureBeforeDelete, studyGoalsIsLinked } from "./study-goals.ts";
+import { beginDeleteJournal, completeDeleteJournal, pendingDeleteJournal } from "../store/delete-journal.ts";
 import { isJobLive } from "../agent/subagents/aborts.ts";
 import { coverageOf } from "../core/coverage.ts";
 import { deleteChatTraces, type ChatDeleteMode, type ChatDeletionStats } from "../core/graph-deletion.ts";
@@ -176,19 +177,53 @@ export function deleteIdleChatRecord(chatId: string): Extract<ChatDeleteOutcome,
 	if (extractionStatuses().some((run) => run.chatId === chatId)) return { ok: false, status: 503, code: "extraction_winding_down", error: "The session's extraction is still winding down — try again in a moment" };
 	const captureBlocker = evidenceCaptureBlocker(chatId);
 	if (captureBlocker) return captureBlocker;
-	finishChatRecordDeletion(chatId);
+	journaled(chatId, null, () => finishChatRecordDeletion(chatId));
 	// ChatStore can swallow unlink failures. Do not tell source deletion to
 	// discard placement/folders while the conversation still exists.
 	if (stores.chatStore.getChat(chatId)) throw new Error("Could not remove the selected session record.");
 	return { ok: true };
 }
 
+/** Study Goals-linked chats journal their delete: a crash between the steps leaves
+ *  the entry, and recoverPendingChatDeletions finishes the delete on the next start. */
+function journaled<T>(chatId: string, mode: ChatDeleteMode | null, run: () => T): T {
+	if (!studyGoalsIsLinked(chatId)) return run();
+	beginDeleteJournal(chatId, mode);
+	const result = run();
+	if (!stores.chatStore.getChat(chatId)) completeDeleteJournal(chatId);
+	return result;
+}
+
 function finishChatDeletion(chatId: string, mode: ChatDeleteMode): Extract<ChatDeleteOutcome, { ok: true }> {
 	// THE SYNC BLOCK — no awaits below (see the doc comment). Order:
 	// ledgers → jobs → the chat record.
-	const stats = deleteChatTraces(stores.graphStore, chatId, mode);
-	const jobsRemoved = finishChatRecordDeletion(chatId);
-	return { ok: true, mode, stats, jobsRemoved, graphRevision: graphRevision() };
+	return journaled(chatId, mode, () => {
+		const stats = deleteChatTraces(stores.graphStore, chatId, mode);
+		const jobsRemoved = finishChatRecordDeletion(chatId);
+		return { ok: true as const, mode, stats, jobsRemoved, graphRevision: graphRevision() };
+	});
+}
+
+/** Startup: finish every journaled delete (roll forward). Steps are idempotent. Evidence is
+ *  captured again first; if that fails the entry stays for the next start. Returns chats finished. */
+export function recoverPendingChatDeletions(): number {
+	let finished = 0;
+	for (const entry of pendingDeleteJournal()) {
+		try {
+			if (stores.chatStore.getChat(entry.chatId)) {
+				const failure = studyGoalsCaptureBeforeDelete(entry.chatId);
+				if (failure) { console.error(`[delete-journal] ${entry.chatId}: ${failure}`); continue; }
+			}
+			if (entry.mode) deleteChatTraces(stores.graphStore, entry.chatId, entry.mode);
+			finishChatRecordDeletion(entry.chatId);
+			if (stores.chatStore.getChat(entry.chatId)) throw new Error("the chat record is still present");
+			completeDeleteJournal(entry.chatId);
+			finished++;
+		} catch (err) {
+			console.error(`[delete-journal] could not finish deleting ${entry.chatId}; will retry on next start:`, err);
+		}
+	}
+	return finished;
 }
 
 function finishChatRecordDeletion(chatId: string): number {

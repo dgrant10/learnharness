@@ -12,14 +12,18 @@
  * Crash safety: a launch writes its activity (status "launching") BEFORE
  * creating the chat, then records the chat id. Relaunching the same block
  * resumes: an open activity returns its chat; a launching one creates the
- * chat it never got. A crash between chat creation and the second write can
- * leave one orphan empty chat; it is never double-counted.
+ * chat it never got. A crash between chat creation and the second write
+ * leaves one empty chat with no recorded id; on startup, on every Today read
+ * and before each launch, that chat is adopted (same title and kind, created
+ * at or after launchedAt, empty, unlinked), so no second chat is created.
+ * Deletes of linked chats are journaled (store/delete-journal.ts) and
+ * finished on the next start (server/chats.ts recoverPendingChatDeletions).
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { ChatKind, ChatRecord, ChatSettings } from "../core/contracts/chat.ts";
+import type { ChatKind, ChatRecord, ChatSettings, ChatSummary } from "../core/contracts/chat.ts";
 import { nativeInputCause, type LhMessage } from "../core/native-messages.ts";
 import {
 	PROPOSAL_PARSER_VERSION,
@@ -94,6 +98,8 @@ export interface StudyGoalsDeps {
 	chats: {
 		getChat(id: string): Pick<ChatRecord, "id" | "messages" | "kind"> | null;
 		createChat(title: string, kind?: "practice"): Pick<ChatRecord, "id" | "title">;
+		/** Used only to adopt the empty chat a crashed launch created. */
+		listChats(): Pick<ChatSummary, "id" | "title" | "createdAt" | "kind" | "messageCount">[];
 		/** Stamp the new chat's model settings (the strong-slot birth stamp). */
 		stampSettings(chatId: string): void;
 	};
@@ -267,7 +273,42 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		})),
 	});
 
+	/** A launch writes its activity ("launching", no chatId) before it creates the chat. If the process
+	 *  died in between the chat's id was never recorded; adopt the empty chat it created (same title and
+	 *  kind, created at or after launchedAt, not linked to anything else). Idempotent; one list read
+	 *  only while such an activity exists. */
+	function adoptOrphanChats(): void {
+		const pending = store.read().activities.filter((a) => a.status === "launching" && !a.chatId);
+		if (!pending.length) return;
+		const record = store.read();
+		const linked = new Set([...record.activities.map((a) => a.chatId), ...record.historical.map((h) => h.chatId)]);
+		const chats = deps.chats.listChats();
+		const adopted = new Map<string, string>();
+		for (const activity of pending) {
+			const goal = record.goals.find((g) => g.id === activity.goalId);
+			const skill = goal?.skills.find((s) => s.id === activity.skillId);
+			if (!goal || !skill) continue;
+			const title = activityTitle(goal, skill, activity.type);
+			const kind: ChatKind = activity.type === "practice" ? "practice" : "teach";
+			const match = chats
+				.filter((c) => c.title === title && c.kind === kind && c.messageCount === 0 && !linked.has(c.id) && c.createdAt >= activity.launchedAt)
+				.sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+			if (!match) continue;
+			linked.add(match.id);
+			adopted.set(activity.id, match.id);
+		}
+		if (!adopted.size) return;
+		store.update((r) => {
+			r.activities = r.activities.map((a) => (adopted.has(a.id) && !a.chatId ? { ...a, chatId: adopted.get(a.id)!, status: "open" as const } : a));
+		});
+		for (const chatId of adopted.values()) {
+			try { deps.chats.stampSettings(chatId); } catch { /* the birth stamp is best effort on adoption */ }
+		}
+	}
+
 	const service = {
+		adoptOrphanChats,
+
 		async importFiles(files: readonly IntakeFile[], now = serverNow()): Promise<IntakeResult> {
 			const sources: StudySource[] = [];
 			const refused: IntakeResult["refused"] = [];
@@ -595,6 +636,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		},
 
 		reconcileAll(): StudyEvidence[] {
+			adoptOrphanChats();
 			const record = store.read();
 			const ids = new Set([...record.activities.map((a) => a.chatId).filter((id): id is string => !!id), ...record.historical.map((h) => h.chatId)]);
 			return [...ids].flatMap((id) => service.reconcileChat(id));
@@ -645,6 +687,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		 *  any skill may be launched; only learner work charges the budget. */
 		launch(input: { goalId: string; skillId: string; type?: ActivityType }, now: number, tz: string, omit?: Pick<StudyActivity, "goalId" | "skillId">): LaunchResult {
 			requireTz(tz);
+			adoptOrphanChats();
 			const record = store.read();
 			const goal = record.goals.find((g) => g.id === input.goalId);
 			const skill = goal?.skills.find((s) => s.id === input.skillId);
@@ -713,6 +756,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			return service.reconcileChat(chatId);
 		},
 	};
+	try { adoptOrphanChats(); } catch (err) { console.error("[study-goals] could not adopt a launched chat at startup:", err); }
 	return service;
 }
 
@@ -730,6 +774,7 @@ export function studyGoalsService(): StudyGoalsService {
 		chats: {
 			getChat: (id) => stores.chatStore.getChat(id),
 			createChat: (title, kind) => stores.chatStore.createChat(title, kind),
+			listChats: () => stores.chatStore.listChats(),
 			stampSettings: (chatId) => {
 				// Same birth stamp as POST /api/chats: the strong slot, verbatim.
 				const strong = stores.settingsStore.readSettings()?.models?.strong;
@@ -801,6 +846,16 @@ export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLi
 const productionHooks = createEvidenceHooks(studyGoalsService);
 export const studyGoalsAfterSettle = productionHooks.afterSettle;
 export const studyGoalsCaptureBeforeDelete = productionHooks.beforeDelete;
+
+/** True when a chat belongs to a study block or historical mapping. Never throws. */
+export function studyGoalsIsLinked(chatId: string): boolean {
+	try { return studyGoalsService().isLinked(chatId); } catch { return false; }
+}
+
+/** Startup recovery: adopt the empty chat of a launch that crashed before recording it. */
+export function recoverStudyGoalsLaunches(): void {
+	try { studyGoalsService().adoptOrphanChats(); } catch (err) { console.error("[study-goals] launch recovery failed:", err); }
+}
 
 /** Maps service errors to HTTP; unknown errors become a logged 500. */
 export function studyGoalsErrorResponse(err: unknown): Response {

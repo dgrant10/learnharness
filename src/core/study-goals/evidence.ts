@@ -15,6 +15,8 @@
  *     steps (e.g. reading a file) do not count. No submission at all, or a
  *     dismissal, is false. This errs toward false: it can delay Verified
  *     but never grant it wrongly.
+ *   fingerprint = hash of the normalized posed statement (evidenceVersion 2).
+ *     Rows carry skillCheck "unchecked": the skill is the launching block's.
  *   localDate = the conclude's logical day in the activity's zone.
  * recordedAt is derived from the conclude timestamp, so re-deriving the
  * same chat yields byte-identical rows.
@@ -26,13 +28,15 @@ import {
 	type LhMarkerMessage,
 	type LhMessage,
 } from "../native-messages.ts";
-import type { AttemptOutcome, StudyActivity, StudyEvidence } from "./contracts.ts";
+import { STUDY_EVIDENCE_VERSION, type AttemptOutcome, type StudyActivity, type StudyEvidence } from "./contracts.ts";
+import { problemFingerprint } from "./fingerprint.ts";
 import { logicalDate } from "./time.ts";
 
 const OUTCOMES: readonly AttemptOutcome[] = ["solved", "solvedWithHints", "movedOn", "surrendered", "dismissed"];
 
 interface Active {
 	problemId: string;
+	fingerprint: string | undefined;
 	firstSubmission: boolean;
 	broken: boolean;
 }
@@ -50,7 +54,7 @@ export function evidenceFromPracticeChat(
 	const out: StudyEvidence[] = [];
 	const seen = new Set<string>();
 	let active = null as Active | null;
-	const emit = (problemId: string, outcome: AttemptOutcome, rung: unknown, firstAttempt: boolean, at: number) => {
+	const emit = (problemId: string, fingerprint: string | undefined, outcome: AttemptOutcome, rung: unknown, firstAttempt: boolean, at: number) => {
 		const attemptId = `${chatId}:${problemId}`;
 		if (seen.has(attemptId)) return;
 		seen.add(attemptId);
@@ -61,6 +65,7 @@ export function evidenceFromPracticeChat(
 			aided: (rung !== null && rung !== undefined) || outcome === "solvedWithHints",
 			outcome, localDate: logicalDate(at, activity.tz, dayStartHour), tz: activity.tz,
 			recordedAt: new Date(at).toISOString(),
+			evidenceVersion: STUDY_EVIDENCE_VERSION, ...(fingerprint ? { fingerprint } : {}), skillCheck: "unchecked",
 		});
 	};
 	for (const m of messages) {
@@ -73,7 +78,7 @@ export function evidenceFromPracticeChat(
 				if (active.firstSubmission) active.broken = true;
 				else active.firstSubmission = true;
 			} else if (marker.customType === "problem-dismissed") {
-				emit(active.problemId, "dismissed", null, false, marker.timestamp);
+				emit(active.problemId, active.fingerprint, "dismissed", null, false, marker.timestamp);
 				active = null;
 			}
 			continue;
@@ -97,14 +102,16 @@ export function evidenceFromPracticeChat(
 				if (!clean.has(block.id) || !active) continue;
 				const args = block.arguments as { outcome?: unknown; rung?: unknown };
 				const outcome = OUTCOMES.includes(args.outcome as AttemptOutcome) ? (args.outcome as AttemptOutcome) : "movedOn";
-				emit(active.problemId, outcome, args.rung, active.firstSubmission && !active.broken, assistant.timestamp);
+				emit(active.problemId, active.fingerprint, outcome, args.rung, active.firstSubmission && !active.broken, assistant.timestamp);
 				active = null;
 				visibleText = false; // text after the conclude belongs to no open problem
 				continue;
 			}
 			const occurrence = { messageId: assistant.id, contentIndex, toolCallId: block.id, toolName: block.name };
-			if (clean.has(block.id) && practiceProblemForCall(messages, occurrence)) {
-				active = { problemId: block.id, firstSubmission: false, broken: false };
+			const posed = clean.has(block.id) ? practiceProblemForCall(messages, occurrence) : null;
+			if (posed) {
+				const statement = (posed.input as { statement?: unknown } | null | undefined)?.statement;
+				active = { problemId: block.id, fingerprint: problemFingerprint(statement), firstSubmission: false, broken: false };
 				visibleText = false;
 			}
 		}

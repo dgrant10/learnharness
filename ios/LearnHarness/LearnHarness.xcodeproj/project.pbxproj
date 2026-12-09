@@ -1,0 +1,448 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		475DC767BBD653844322652B /* chat.json in Resources */ = {isa = PBXBuildFile; fileRef = 5B949668AE762C8595A5B210 /* chat.json */; };
+		5A9E220A7DDA90F37172D08C /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B3CAD95901B75CCFEA5006B /* Models.swift */; };
+		81694C8D8C8095348FF75141 /* LearnHarnessAPITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DEDAC662265A729D9761411 /* LearnHarnessAPITests.swift */; };
+		9104982F8625FC1D07FDF39D /* RehearsalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E97C883EA15EC00BC2068592 /* RehearsalView.swift */; };
+		9107F02ECD95B25DFF6BE171 /* launch.json in Resources */ = {isa = PBXBuildFile; fileRef = 4790F6023EB2570CCF255845 /* launch.json */; };
+		951C7A4CF58DDF35B39F17CD /* rehearsal.json in Resources */ = {isa = PBXBuildFile; fileRef = 43E09108AA1EB8A3F7C17AE3 /* rehearsal.json */; };
+		9D1FA038224EF20C5345E4BB /* LearnHarnessAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56D67FEC6602B8B6C8E03E3D /* LearnHarnessAPI.swift */; };
+		A4CF7C9DFC67FB52CCE54518 /* turn.sse in Resources */ = {isa = PBXBuildFile; fileRef = 9B85AFEA73C30D0929267FFC /* turn.sse */; };
+		BFA889B651B12336EF5EAB4E /* rehearsal-result.json in Resources */ = {isa = PBXBuildFile; fileRef = A1AAF0DAE81C112255A21FC1 /* rehearsal-result.json */; };
+		C0A04C5D8B069C5F0686E32A /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FDADFB1C3D3FD7EABB19203 /* ChatView.swift */; };
+		C6E5A93EF2D5B7BBE4089EF3 /* LearnHarnessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0191C6668846621C6D790BF1 /* LearnHarnessApp.swift */; };
+		DAA81DF6CA42A766C8C83766 /* today.json in Resources */ = {isa = PBXBuildFile; fileRef = 40AF4E1DB734F931C88158E9 /* today.json */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E85736A6C68BD37DAC143111 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DE198DFBA6DE0265B79FCC37 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E3A8B1D61B3B766CCB1B99B9;
+			remoteInfo = LearnHarness;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0191C6668846621C6D790BF1 /* LearnHarnessApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnHarnessApp.swift; sourceTree = "<group>"; };
+		0B3CAD95901B75CCFEA5006B /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		1D17B359F9EC7AB64627BD8A /* LearnHarnessTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = LearnHarnessTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		1DEDAC662265A729D9761411 /* LearnHarnessAPITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnHarnessAPITests.swift; sourceTree = "<group>"; };
+		2FDADFB1C3D3FD7EABB19203 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
+		40AF4E1DB734F931C88158E9 /* today.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = today.json; sourceTree = "<group>"; };
+		43E09108AA1EB8A3F7C17AE3 /* rehearsal.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = rehearsal.json; sourceTree = "<group>"; };
+		4790F6023EB2570CCF255845 /* launch.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = launch.json; sourceTree = "<group>"; };
+		56D67FEC6602B8B6C8E03E3D /* LearnHarnessAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LearnHarnessAPI.swift; sourceTree = "<group>"; };
+		5B949668AE762C8595A5B210 /* chat.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = chat.json; sourceTree = "<group>"; };
+		9B85AFEA73C30D0929267FFC /* turn.sse */ = {isa = PBXFileReference; path = turn.sse; sourceTree = "<group>"; };
+		A1AAF0DAE81C112255A21FC1 /* rehearsal-result.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "rehearsal-result.json"; sourceTree = "<group>"; };
+		BE87A15DE6632DBA8D5EF9E1 /* LearnHarness.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = LearnHarness.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E97C883EA15EC00BC2068592 /* RehearsalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RehearsalView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		3D17188FB215C8016E43CC3F /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				1DEDAC662265A729D9761411 /* LearnHarnessAPITests.swift */,
+				A457DAC08BA3348A67EEDD0C /* Fixtures */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		5EAD523BF350DE994177AA41 = {
+			isa = PBXGroup;
+			children = (
+				B92327BD161C2CA30A03BE20 /* App */,
+				3D17188FB215C8016E43CC3F /* Tests */,
+				C46D4AEA128BB21E230B7EAB /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A457DAC08BA3348A67EEDD0C /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				5B949668AE762C8595A5B210 /* chat.json */,
+				4790F6023EB2570CCF255845 /* launch.json */,
+				A1AAF0DAE81C112255A21FC1 /* rehearsal-result.json */,
+				43E09108AA1EB8A3F7C17AE3 /* rehearsal.json */,
+				40AF4E1DB734F931C88158E9 /* today.json */,
+				9B85AFEA73C30D0929267FFC /* turn.sse */,
+			);
+			path = Fixtures;
+			sourceTree = "<group>";
+		};
+		B92327BD161C2CA30A03BE20 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				2FDADFB1C3D3FD7EABB19203 /* ChatView.swift */,
+				56D67FEC6602B8B6C8E03E3D /* LearnHarnessAPI.swift */,
+				0191C6668846621C6D790BF1 /* LearnHarnessApp.swift */,
+				0B3CAD95901B75CCFEA5006B /* Models.swift */,
+				E97C883EA15EC00BC2068592 /* RehearsalView.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		C46D4AEA128BB21E230B7EAB /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BE87A15DE6632DBA8D5EF9E1 /* LearnHarness.app */,
+				1D17B359F9EC7AB64627BD8A /* LearnHarnessTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		97678B1249F76E0E0BBE6305 /* LearnHarnessTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = ED700B978376D9AB80E75D5C /* Build configuration list for PBXNativeTarget "LearnHarnessTests" */;
+			buildPhases = (
+				34B9EB59D4B1166D4582B609 /* Sources */,
+				E8910E1BE87F115D2F107C6F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7E430BB3BC5196C4CD55F5D6 /* PBXTargetDependency */,
+			);
+			name = LearnHarnessTests;
+			packageProductDependencies = (
+			);
+			productName = LearnHarnessTests;
+			productReference = 1D17B359F9EC7AB64627BD8A /* LearnHarnessTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		E3A8B1D61B3B766CCB1B99B9 /* LearnHarness */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D6222274042540A7D095D205 /* Build configuration list for PBXNativeTarget "LearnHarness" */;
+			buildPhases = (
+				D5E9034FE436CCAAC8663EF6 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LearnHarness;
+			packageProductDependencies = (
+			);
+			productName = LearnHarness;
+			productReference = BE87A15DE6632DBA8D5EF9E1 /* LearnHarness.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		DE198DFBA6DE0265B79FCC37 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 2D3BA40C2D0717014B5AC74B /* Build configuration list for PBXProject "LearnHarness" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 5EAD523BF350DE994177AA41;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C46D4AEA128BB21E230B7EAB /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E3A8B1D61B3B766CCB1B99B9 /* LearnHarness */,
+				97678B1249F76E0E0BBE6305 /* LearnHarnessTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		E8910E1BE87F115D2F107C6F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				475DC767BBD653844322652B /* chat.json in Resources */,
+				9107F02ECD95B25DFF6BE171 /* launch.json in Resources */,
+				BFA889B651B12336EF5EAB4E /* rehearsal-result.json in Resources */,
+				951C7A4CF58DDF35B39F17CD /* rehearsal.json in Resources */,
+				DAA81DF6CA42A766C8C83766 /* today.json in Resources */,
+				A4CF7C9DFC67FB52CCE54518 /* turn.sse in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		34B9EB59D4B1166D4582B609 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				81694C8D8C8095348FF75141 /* LearnHarnessAPITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D5E9034FE436CCAAC8663EF6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C0A04C5D8B069C5F0686E32A /* ChatView.swift in Sources */,
+				9D1FA038224EF20C5345E4BB /* LearnHarnessAPI.swift in Sources */,
+				C6E5A93EF2D5B7BBE4089EF3 /* LearnHarnessApp.swift in Sources */,
+				5A9E220A7DDA90F37172D08C /* Models.swift in Sources */,
+				9104982F8625FC1D07FDF39D /* RehearsalView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		7E430BB3BC5196C4CD55F5D6 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E3A8B1D61B3B766CCB1B99B9 /* LearnHarness */;
+			targetProxy = E85736A6C68BD37DAC143111 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		00186FD7C0C815964C1E66FA /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = LearnHarness;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dgrant10.LearnHarness;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		752DE2385374333B72A3C646 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		7D4F80B8C2F877DFD2BA5B9E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = LearnHarness;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.dgrant10.LearnHarness;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		9538DD4BF52548CA7931C10F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A0AF7DA9CFD2D15EA0623EBE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.dgrant10.LearnHarnessTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LearnHarness.app/LearnHarness";
+			};
+			name = Debug;
+		};
+		C7C238E284B0BB1C9C33499C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.dgrant10.LearnHarnessTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LearnHarness.app/LearnHarness";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		2D3BA40C2D0717014B5AC74B /* Build configuration list for PBXProject "LearnHarness" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				752DE2385374333B72A3C646 /* Debug */,
+				9538DD4BF52548CA7931C10F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		D6222274042540A7D095D205 /* Build configuration list for PBXNativeTarget "LearnHarness" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00186FD7C0C815964C1E66FA /* Debug */,
+				7D4F80B8C2F877DFD2BA5B9E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		ED700B978376D9AB80E75D5C /* Build configuration list for PBXNativeTarget "LearnHarnessTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A0AF7DA9CFD2D15EA0623EBE /* Debug */,
+				C7C238E284B0BB1C9C33499C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = DE198DFBA6DE0265B79FCC37 /* Project object */;
+}

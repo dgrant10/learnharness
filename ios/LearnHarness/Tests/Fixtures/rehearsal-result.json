@@ -1,0 +1,11 @@
+{
+  "id":"r",
+  "items":[
+    {"id":"q1","skillId":"s","kind":"multiple-choice","question":"Which method uses older costs first?","choices":["FIFO","LIFO"]},
+    {"id":"q2","skillId":"t","kind":"problem","question":"Calculate the closing balance."}
+  ],
+  "result":{"score":0.8,"submittedAt":"2026-12-09T18:20:00.000Z","verdicts":[
+    {"itemId":"q1","correct":true,"solution":"FIFO uses older costs first."},
+    {"itemId":"q2","correct":false,"solution":"The closing balance is $100."}
+  ]}
+}

@@ -1,0 +1,20 @@
+{
+  "queue": {
+    "localDate": "2026-12-09",
+    "tz": "America/Denver",
+    "upcoming": [
+      {"id":"2026-12-09:g:s:teach","goalId":"g","skillId":"s","type":"teach","minutes":15,"deadlineAt":1796857200000}
+    ],
+    "done": [
+      {"id":"2026-12-09:g:t:practice","goalId":"g","skillId":"t","type":"practice","minutes":10,"deadlineAt":null,"chatId":"c"}
+    ]
+  },
+  "goals": [
+    {"id":"g","title":"Accounting Final","course":"ACT 301","skills":[
+      {"id":"t","name":"Cash flows","partLabels":["Worked problems"],"order":1},
+      {"id":"s","name":"Inventory","partLabels":["Multiple choice"],"order":0}
+    ],"format":{"parts":[{"itemType":"problem","itemCount":3}]}}
+  ],
+  "progress": [{"goalId":"g","skills":[{"skillId":"s","status":"gap"},{"skillId":"t","status":"verified"}]}],
+  "diagnostics": {"ignored": true}
+}

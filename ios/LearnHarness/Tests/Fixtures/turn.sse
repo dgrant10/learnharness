@@ -1,0 +1,14 @@
+: keepalive
+
+data: {"type":"agent_start"}
+
+data: {"type":"message_update","message":{"id":"reply","role":"assistant","content":[{"type":"text","text":"FIFO"}]}}
+
+data: {"type":"message_update","message":{"id":"reply","role":"assistant","content":[{"type":"text","text":"FIFO uses older costs first."}]}}
+
+data: {"type":"message_end","message":{"id":"reply","role":"assistant","content":[{"type":"text","text":"FIFO uses older costs first."}],"stopReason":"stop"}}
+
+data: {"type":"agent_end"}
+
+data: [DONE]
+

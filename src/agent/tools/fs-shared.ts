@@ -77,11 +77,30 @@ const SENSITIVE_HOME_PATHS = [
 	".config/chromium",
 	".config/BraveSoftware",
 	".config/microsoft-edge",
+	".config/csu-canvas",
 	"AppData/Local/Google/Chrome",
 	"AppData/Local/BraveSoftware",
 	"AppData/Local/Microsoft/Edge",
 	"AppData/Roaming/Mozilla",
 ];
+
+/**
+ * Directory name the Canvas Study plugin uses to quarantine synced answer
+ * keys and solutions. Any path with a segment of exactly this name (any case)
+ * is refused for explicit paths and skipped by walks, so tutoring agents
+ * cannot read graded answers while a later mock-exam grader still can. The
+ * runtime guard checks both the resolved and the real path, which covers
+ * relative segments and symlinks into or out of the folder.
+ */
+export const ANSWER_KEY_DIR_NAME = "_answer-keys";
+
+export function hasAnswerKeySegment(file: string): boolean {
+	// Windows ignores trailing dots/spaces in a name, so "_answer-keys." is the same folder.
+	// NFKC folds compatibility lookalikes (e.g. long s) before the compare; the
+	// realpath check in checkedSourcePath remains the backstop for on-disk names.
+	const trim = process.platform === "win32" ? (s: string) => s.replace(/[. ]+$/, "") : (s: string) => s;
+	return file.split(/[\\/]+/).some((segment) => trim(segment.normalize("NFKC")).toLowerCase() === ANSWER_KEY_DIR_NAME);
+}
 
 /** Templates are deliberately included: their names do not guarantee safe contents. */
 const ENV_FILE = /^\.env(\..*)?$/i;
@@ -105,10 +124,11 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
 
 /** String-only check, also usable with synthetic home/credential locations.
  *  The runtime guard below additionally resolves both sources and protected roots.
- *  Only credentials are app-private denials: learning data remains readable. */
+ *  Denials cover credentials and quarantined answer keys (_answer-keys);
+ *  other learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
-	return ENV_FILE.test(path.basename(file)) ||
+	return ENV_FILE.test(path.basename(file)) || hasAnswerKeySegment(file) ||
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile)));
@@ -164,15 +184,21 @@ function sourcePathCheck(home = os.homedir()): (absolute: string) => boolean {
 }
 
 function checkedSourcePath(absolute: string, denied: (absolute: string) => boolean): string {
-	const refuse = () => {
+	const refuse = (target: string) => {
+		if (hasAnswerKeySegment(comparisonPath(target))) {
+			throw new Error(
+				`Access denied: ${absolute} is a quarantined answer key, kept for a later mock exam and not available during study. ` +
+				"Do not look for copies or ask the learner to paste it. Teach and quiz from the study materials instead.",
+			);
+		}
 		throw new Error(
 			`Access denied: ${absolute} is a protected location. Learner file tools cannot open it. ` +
 			"Do not paste credentials or private transcripts into chat. Use another source or a manually reviewed, non-sensitive excerpt.",
 		);
 	};
-	if (denied(absolute)) refuse();
+	if (denied(absolute)) refuse(absolute);
 	const real = realOrMissing(absolute);
-	if (denied(real)) refuse();
+	if (denied(real)) refuse(real);
 	return real;
 }
 

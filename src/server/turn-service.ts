@@ -15,6 +15,7 @@
  * [chat <id>] — structured logging lands behind these seams later.
  */
 
+import { logProviderError } from "../agent/provider-error-log.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ToolResultMessage } from "@earendil-works/pi-ai";
 import type { LhMessage } from "../core/native-messages.ts";
@@ -87,7 +88,7 @@ export function persistTurn(
 		chatStore.saveMessages(chatId, [...record.messages, ...stamped, ...blocks]);
 		return stamped;
 	} catch (err) {
-		console.error(`[chat ${chatId}] persist failed:`, err, { isAborted });
+		logProviderError(`[chat ${chatId}] persist failed:`, err, { isAborted });
 		throw new TurnPersistenceError(err);
 	}
 }
@@ -131,9 +132,9 @@ export function triggerExtraction(
 				console.info(`[chat ${chatId}] extraction skipped — ${err.envelope.error} (provider: ${err.envelope.provider})`);
 				return;
 			}
-			console.error(`[chat ${chatId}] extraction pipeline failed:`, err);
+			logProviderError(`[chat ${chatId}] extraction pipeline failed:`, err);
 		});
 	} catch (err) {
-		console.error(`[chat ${chatId}] extraction trigger failed:`, err);
+		logProviderError(`[chat ${chatId}] extraction trigger failed:`, err);
 	}
 }

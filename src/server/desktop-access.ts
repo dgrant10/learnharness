@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
-import { tailscaleRequestRefusal } from "./tailscale-access.ts";
+import { isTailscaleRequest, tailscaleRequestRefusal, tailscaleScopeRefusal } from "./tailscale-access.ts";
 
 /** Browser-only mode: `next dev` / `next start` without the desktop shell's
  * per-launch secret. */
@@ -60,6 +60,10 @@ export function browserHostAllowed(host: string | null, env: Record<string, stri
 export function apiRequestRefusal(request: Request, env: Record<string, string | undefined> = process.env): string | undefined {
 	const tailscaleRefusal = tailscaleRequestRefusal(request.headers, env);
 	if (tailscaleRefusal) return tailscaleRefusal;
+	if (isTailscaleRequest(request.headers, env)) {
+		const scopeRefusal = tailscaleScopeRefusal(request);
+		if (scopeRefusal) return scopeRefusal;
+	}
 	if (browserOnlyMode(env)) return browserAPIRefusal(request, env);
 	if (!desktopAPIAuthorized(request.headers, env)) return "Desktop API access requires the trusted LearnHarness window.";
 }

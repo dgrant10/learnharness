@@ -29,7 +29,7 @@
  * write-ahead record + liveness TTL recovery cover the next mount.
  */
 
-import type { PiTurnHandle } from "./pi/ui-stream.ts";
+import type { PiTurnHandle, TurnEventProjection } from "./pi/ui-stream.ts";
 
 interface LhTurnRunsGlobal {
 	__lhTurnRuns?: Map<string, PiTurnHandle>;
@@ -96,10 +96,13 @@ export function abortTurn(chatId: string): { ok: true } | { ok: false; reason: "
  *  failure is delivered first, including when no view attached in time.
  *  Chosen as an EVENT (not a status code), consuming ONE wire
  *  protocol end to end. */
-export function settledTurnResponse(chatId?: string): Response {
+export function settledTurnResponse(chatId?: string, project?: TurnEventProjection): Response {
 	const errorText = chatId ? turnFailure(chatId) : undefined;
-	const notice = errorText === undefined ? "" : `data: ${JSON.stringify({ type: "error", errorText })}\n\n`;
-	return new Response(`${notice}data: {"type":"turn-settled"}\n\ndata: [DONE]\n\n`, {
+	const error = errorText === undefined ? undefined : { type: "error" as const, errorText };
+	const payload = error && (project ? project(error) : error);
+	const notice = payload ? `data: ${JSON.stringify(payload)}\n\n` : "";
+	const settled = project ? "" : 'data: {"type":"turn-settled"}\n\n';
+	return new Response(`${notice}${settled}data: [DONE]\n\n`, {
 		headers: {
 			"Content-Type": "text/event-stream",
 			"Cache-Control": "no-cache, no-transform",

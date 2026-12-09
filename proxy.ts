@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { apiRequestRefusal } from "./src/server/desktop-access.ts";
-import { tailscaleRequestRefusal } from "./src/server/tailscale-access.ts";
+import { isTailscaleRequest, tailscaleRequestRefusal, tailscaleScopeRefusal } from "./src/server/tailscale-access.ts";
 
 /** Protects API methods, including SSE and spending/settings routes. The one
  * streamed document route enforces the identical all-method request policy
@@ -10,7 +10,8 @@ export function proxy(request: NextRequest) {
 	const path = request.nextUrl.pathname;
 	const refusal = path === "/api" || path.startsWith("/api/")
 		? apiRequestRefusal(request)
-		: tailscaleRequestRefusal(request.headers);
+		: tailscaleRequestRefusal(request.headers) ??
+			(isTailscaleRequest(request.headers) ? tailscaleScopeRefusal(request) : undefined);
 	if (refusal) {
 		return NextResponse.json(
 			{ error: refusal },

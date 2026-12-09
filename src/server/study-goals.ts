@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { ChatKind, ChatRecord, ChatSettings } from "../core/contracts/chat.ts";
+import { iosErrorResponse } from "./ios-api.ts";
 import { nativeInputCause, type LhMessage } from "../core/native-messages.ts";
 import {
 	PROPOSAL_PARSER_VERSION,
@@ -627,7 +628,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			}
 		},
 
-		leaveChat(chatId: string, next: boolean, now: number, tz: string): LaunchResult | null {
+		leaveChat(chatId: string, next: boolean, now: number, tz: string, omitSourceReferences = false): LaunchResult | null {
 			requireTz(tz);
 			service.reconcileChat(chatId);
 			const activity = store.read().activities.find((a) => a.chatId === chatId);
@@ -638,12 +639,12 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			if (!next) return null;
 			const evidence = store.readEvidence();
 			const block = buildToday(schedulingRecord(store.read(), evidence), evidence, now, tz, activity).upcoming[0];
-			return block ? service.launch(block, now, tz, activity) : null;
+			return block ? service.launch({ ...block, omitSourceReferences }, now, tz, activity) : null;
 		},
 
 		/** Opens (or resumes) the one fixed-kind chat for a block. Topic choice:
 		 *  any skill may be launched; only learner work charges the budget. */
-		launch(input: { goalId: string; skillId: string; type?: ActivityType }, now: number, tz: string, omit?: Pick<StudyActivity, "goalId" | "skillId">): LaunchResult {
+		launch(input: { goalId: string; skillId: string; type?: ActivityType; omitSourceReferences?: boolean }, now: number, tz: string, omit?: Pick<StudyActivity, "goalId" | "skillId">): LaunchResult {
 			requireTz(tz);
 			const record = store.read();
 			const goal = record.goals.find((g) => g.id === input.goalId);
@@ -669,7 +670,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const existing = record.activities.find((a) => a.id === id);
 			const resumed = existing?.chatId ? deps.chats.getChat(existing.chatId) : null;
 			if (existing?.chatId && resumed) {
-				return { activity: existing, chatId: existing.chatId, title, openingText: activityOpeningText(goal, skill, type, existing.minutes, sources, existing.recheck), created: false, needsOpening: resumed.messages.length === 0 };
+				return { activity: existing, chatId: existing.chatId, title, openingText: activityOpeningText(goal, skill, type, existing.minutes, sources, existing.recheck, input.omitSourceReferences), created: false, needsOpening: resumed.messages.length === 0 };
 			}
 			const queued = scheduled?.id === id ? scheduled : undefined;
 			const minutes = existing?.minutes ?? queued?.minutes ?? (recheck ? record.settings.minBlockMinutes : record.settings.blockMinutes);
@@ -687,7 +688,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			store.update((r) => {
 				r.activities = r.activities.map((a) => (a.id === id ? opened : a));
 			});
-			return { activity: opened, chatId: chat.id, title: chat.title, openingText: activityOpeningText(goal, skill, type, minutes, sources, opened.recheck), created: true, needsOpening: true };
+			return { activity: opened, chatId: chat.id, title: chat.title, openingText: activityOpeningText(goal, skill, type, minutes, sources, opened.recheck, input.omitSourceReferences), created: true, needsOpening: true };
 		},
 
 		/** Skip: the skill leaves Today until the next logical day. */
@@ -803,7 +804,14 @@ export const studyGoalsAfterSettle = productionHooks.afterSettle;
 export const studyGoalsCaptureBeforeDelete = productionHooks.beforeDelete;
 
 /** Maps service errors to HTTP; unknown errors become a logged 500. */
-export function studyGoalsErrorResponse(err: unknown): Response {
+export function studyGoalsErrorResponse(err: unknown, remote = false): Response {
+	if (remote) {
+		if (err instanceof StudyGoalsError) return iosErrorResponse(err.status);
+		if (err instanceof Error && err.name === "StudyGoalsVersionError") return iosErrorResponse(409);
+		if (err instanceof Error && err.name === "AbortError") return iosErrorResponse(499);
+		console.error("[study-goals] iOS request failed.");
+		return iosErrorResponse(500);
+	}
 	if (err instanceof StudyGoalsError) {
 		return Response.json(err.envelope && typeof err.envelope === "object" ? err.envelope : { error: err.message, code: err.code }, { status: err.status });
 	}

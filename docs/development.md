@@ -44,7 +44,7 @@ The API accepts `localhost` and IP addresses as the host name. To use any other 
 
 ### Private access over Tailscale
 
-Run the web server from source on the Mac. Keep its listener on `127.0.0.1` and expose it only through private HTTPS Tailscale Serve. This mode uses a single shared LearnHarness profile. Allowlisted users have the same access to that profile as the local browser. Packaged Electron uses its own per-launch API credential and is outside this setup.
+Run the production web server from source on the Mac. Keep its listener on `127.0.0.1` and expose it only through private HTTPS Tailscale Serve. Allowlisted users share the study data and model usage of one LearnHarness profile through the iOS API. The local browser keeps full access. Packaged Electron uses its own per-launch API credential and is outside this setup.
 
 1. Create a local JSON file outside the checkout, readable by the server user, with an array of exact Tailscale login names, for example `["owner@example.com"]`.
 2. Build and start the web server. Substitute your own allowlist path and the Mac's tailnet DNS name.
@@ -65,9 +65,9 @@ Run the web server from source on the Mac. Keep its listener on `127.0.0.1` and 
 
    Replace `3000` with the LearnHarness port; the general form is `tailscale serve --bg --https=443 http://127.0.0.1:<port>`. Use the `https://…ts.net` URL shown by Serve on the iPhone. On the Mac, `http://127.0.0.1:3000` continues to work directly.
 
-Serve strips caller-supplied identity headers, injects the authenticated login, and supplies the original HTTPS protocol and client IP. The server treats unsigned forwarding headers as trusted inside this loopback-only setup with Serve as the sole ingress. Keep Funnel disabled and use the tailnet's access policy to restrict who can reach Serve. An unreadable or invalid allowlist refuses remote access. File edits apply on the next request. [Tailscale Serve documentation](https://tailscale.com/docs/features/tailscale-serve)
+Serve strips caller-supplied identity headers, injects the authenticated login, and supplies the original HTTPS protocol and client IP. The backend trusts those unsigned forwarding headers because Serve must be its sole remote ingress. Any process on the Mac that can reach the loopback port has local browser privileges and can supply those headers itself. Keep Funnel and alternate ingress disabled. Keep the Next.js dev server off Serve, including its development upgrade endpoints. Use the tailnet's access policy to limit who can reach Serve. An unreadable or invalid allowlist refuses remote access. File edits apply on the next request. [Tailscale Serve documentation](https://tailscale.com/docs/features/tailscale-serve)
 
-See the [iOS API v1 contract](ios-api-v1.md) for the HTTP routes.
+The gate activates only with `LH_TAILSCALE_ACCESS=1`. If `LH_TAILSCALE_ALLOWLIST` is configured while the gate is off, the server warns at startup. Keep Serve disabled until the flag is set and a denied tailnet identity has been verified. The only remote routes are the pairs in the [iOS API v1 contract](ios-api-v1.md).
 
 ## Configuration
 

@@ -1,6 +1,6 @@
 # LearnHarness iOS API contract v1
 
-Version 1 describes the client-facing subset of the existing LearnHarness routes. The version is attached to this contract. Paths use the existing `/api` prefix.
+Version 1 is the method-and-path allowlist for authenticated private Tailscale Serve requests. The server returns 403 for all other Serve requests, including the web UI and admin routes.
 
 Requests use the Mac's HTTPS Tailscale Serve origin. Serve adds the identity header. Use `Content-Type: application/json` on JSON POSTs and accept additional response properties. Path IDs are opaque strings and must be URL-encoded. The examples show only fields used by the client.
 
@@ -24,7 +24,6 @@ Navigation and rehearsal are supplied by the fork's [Study Goals exam-ready PR](
 {
   "queue": {
     "localDate": "2026-12-09",
-    "tz": "America/Denver",
     "upcoming": [{"id":"b","goalId":"g","skillId":"s","type":"teach","minutes":15,"deadlineAt":null}],
     "done": []
   },
@@ -32,7 +31,8 @@ Navigation and rehearsal are supplied by the fork's [Study Goals exam-ready PR](
     "id": "g",
     "course": "ACT 301",
     "title": "ACT 301 Final",
-    "skills": [{"id":"s","name":"Inventory valuation","partLabels":["Multiple choice"],"order":0}]
+    "skills": [{"id":"s","name":"Inventory valuation","partLabels":["Multiple choice"],"order":0}],
+    "format": {"parts":[{"itemType":"multiple-choice","itemCount":30}]}
   }],
   "progress": [{"goalId":"g","skills":[{"skillId":"s","status":"gap"}]}]
 }
@@ -45,10 +45,10 @@ Join blocks to goals and skills by ID. Use `course` when present, falling back t
 Example launch projection.
 
 ```json
-{"chatId":"c","title":"Inventory valuation","openingText":"Let’s study inventory valuation.","created":true,"needsOpening":true}
+{"chatId":"c","title":"Inventory valuation","openingText":"Let’s study inventory valuation.","needsOpening":true}
 ```
 
-Open the record first. If `needsOpening` is true and the chat is still empty and idle, submit `openingText` through the text route. Refetch before retrying an ambiguous POST to avoid duplicate learner turns. Use `next:false` to leave the study chat and return to Today. A `409` indicates a turn is still running.
+Open the record first. If `needsOpening` is true, `hasMessages` is false, and the chat is idle, submit `openingText` through the text route. Refetch before retrying an ambiguous POST to avoid duplicate learner turns. Use `next:false` to leave the study chat and return to Today. A `409` indicates a turn is still running.
 
 Example chat projection.
 
@@ -57,27 +57,27 @@ Example chat projection.
   "id":"c",
   "title":"Inventory valuation",
   "messages":[
-    {"role":"user","content":"My message"},
-    {"role":"assistant","content":[{"type":"text","text":"Let’s work through it."}]}
+    {"role":"user","text":"My message"},
+    {"role":"assistant","text":"Let’s work through it."}
   ],
+  "hasMessages":true,
   "turnInFlight":false
 }
 ```
 
-Message content can contain native blocks. For a text transcript, render text from the `user` and `assistant` roles. Retain server order. While `turnInFlight` is true, attach to the stream. Optional `turnError` may carry a failure from the last turn.
+Messages contain the visible text and its role in server order. While `turnInFlight` is true, attach to the stream. Optional `turnError` contains a fixed failure message. `POST /api/chat` accepts only `chatId` and an input object containing `type: "text"` and a nonempty `text` string.
 
 Example SSE frames.
 
 ```text
-data: {"type":"message_update","message":{"role":"assistant","content":[{"type":"text","text":"Let’s work"}]}}
+data: {"type":"text_delta","text":"Let’s work"}
 
-data: {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Let’s work through it."}]}}
+data: {"type":"text_delta","text":" through it."}
 
 data: [DONE]
-
 ```
 
-Each update carries the full current message. Replace the live text for that message. A replay can include prior events from the active turn. Ignore event types the client does not use. An idle stream can send `{"type":"turn-settled"}` followed by `[DONE]`. Handle `{"type":"error","errorText":"…"}` and terminal messages whose `stopReason` is `error`. Refetch the chat on settlement or after a dropped connection. The turn continues on the Mac when the stream disconnects.
+Append text deltas to an empty live buffer on each attachment, including reattachment. An idle stream sends `[DONE]` immediately. A failure can precede completion with `{"type":"error","errorText":"The study reply failed. Try again from your Mac or iPhone."}`. Refetch the record on settlement or after a dropped connection. The turn continues on the Mac when the stream disconnects.
 
 ## Rehearsal
 
@@ -85,10 +85,9 @@ Each update carries the full current message. Replace the live text for that mes
 {
   "id": "r",
   "items": [
-    {"id":"q","skillId":"s","kind":"multiple-choice","question":"Which method applies?","choices":["FIFO","LIFO"]}
+    {"id":"q","kind":"multiple-choice","question":"Which method applies?","choices":["FIFO","LIFO"]}
   ],
   "result": {
-    "submittedAt":"2026-12-09T18:20:00.000Z",
     "score":0.8,
     "verdicts":[{"itemId":"q","correct":true,"solution":"FIFO applies."}]
   }
@@ -99,4 +98,4 @@ The initial response omits `result`. Submit one nonempty string per item ID. For
 
 ## Errors
 
-Failed API calls can return `{"error":"Human-readable description"}` with optional diagnostic fields. A tailnet access refusal returns `403`. Display the server's refusal when available. A transport failure calls for a connection retry. Refresh state before offering to repeat a write whose response was lost.
+Failed API calls return a fixed, status-based `{"error":"Human-readable description"}` without provider detail. A tailnet access refusal returns `403`. Display the server's refusal when available. A transport failure calls for a connection retry. Refresh state before offering to repeat a write whose response was lost.

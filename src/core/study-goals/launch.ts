@@ -30,6 +30,7 @@ export function activityOpeningText(
 	minutes: number,
 	sources: ReadonlyArray<Pick<StudySource, "id" | "name" | "excluded">>,
 	recheck = false,
+	omitSourceReferences = false,
 ): string {
 	const exam = goal.course ? `${goal.title} (${goal.course})` : goal.title;
 	const when = goal.deadline ? ` on ${goal.deadline.date}${goal.deadline.time ? ` at ${goal.deadline.time}` : ""}` : "";
@@ -54,7 +55,7 @@ export function activityOpeningText(
 	}
 	if (recheck) lines.push("Start with one fresh question for a short re-check.");
 	if (skill.description) lines.push(skill.description);
-	const quotes = skill.evidence.flatMap((e) => {
+	const quotes = omitSourceReferences ? [] : skill.evidence.flatMap((e) => {
 		const source = sources.find((s) => s.id === e.sourceId && isEligibleStudySource(s));
 		return source ? [`- "${e.quote}" (${source.name}${e.locator ? `, ${e.locator}` : ""})`] : [];
 	}).slice(0, 2);

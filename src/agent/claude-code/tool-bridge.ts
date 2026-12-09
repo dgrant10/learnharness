@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { logProviderError } from "../provider-error-log.ts";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -169,7 +170,7 @@ function createHttpServer(transport: StreamableHTTPServerTransport, authorizatio
 		}
 
 		transport.handleRequest(req, res).catch((error: unknown) => {
-			console.error("claude-code tool bridge request failed", error);
+			logProviderError("claude-code tool bridge request failed", error);
 
 			if (!res.headersSent) res.writeHead(500);
 			res.end();

@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams } from "node:child_process";
+import { logProviderError } from "../provider-error-log.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -553,13 +554,13 @@ class ClaudeProcess implements LiveProcess {
 	start(stdinLine: string, signal: AbortSignal | undefined): void {
 		this.child.once("close", (code: number | null) => this.handleClose(`claude CLI exited with code ${code}`));
 		this.child.once("error", (error) => {
-			console.error("claude CLI process failed:", error);
+			logProviderError("claude CLI process failed:", error);
 			this.turn.fail(START_FAILED_MESSAGE, "error");
 			this.handleClose(START_FAILED_MESSAGE);
 		});
 		this.child.stderr.setEncoding("utf8");
 		this.child.stderr.on("data", (chunk: string) => { this.stderr = (this.stderr + chunk).slice(-65_536); });
-		this.child.stdin.on("error", (error) => console.error("claude CLI stdin closed early:", error));
+		this.child.stdin.on("error", (error) => logProviderError("claude CLI stdin closed early:", error));
 		this.contextProbe = new ContextWindowProbe(
 			(line) => this.child.stdin.write(`${line}\n`),
 			() => { if (!this.stopping) this.child.stdin.write(`${stdinLine}\n`); },
@@ -753,10 +754,10 @@ class ClaudeProcess implements LiveProcess {
 		// A parked worker still owns the pending error after the child exits.
 		// Keep the abort listener until that error is consumed or retired.
 		if (!this.pendingError || !this.workerOwner) this.setSignal(undefined);
-		if (this.stderr.trim()) console.error("claude CLI stderr:", this.stderr.trim());
+		if (this.stderr.trim()) logProviderError("claude CLI stderr:", this.stderr.trim());
 		this.turn.endOnClose(message);
 		removeTurnResources(this.bridge, this.files).catch((error: unknown) => {
-			console.error("claude CLI cleanup failed:", error);
+			logProviderError("claude CLI cleanup failed:", error);
 		});
 	}
 }
@@ -860,7 +861,7 @@ export function createClaudeCodeStreamFunction(runClaude: RunClaude): StreamFunc
 		if (continueLiveProcess(turn, owner, options?.sessionId, configuration, context.messages, options?.signal)) return stream;
 
 		startProcess(runClaude, turn, model, context, options, owner, configuration, env).catch((error: unknown) => {
-			console.error("claude CLI turn failed:", error);
+			logProviderError("claude CLI turn failed:", error);
 			turn.fail(options?.signal?.aborted ? ABORT_MESSAGE : error instanceof ClaudeLaunchError ? error.message : START_FAILED_MESSAGE, options?.signal?.aborted ? "aborted" : "error");
 		});
 

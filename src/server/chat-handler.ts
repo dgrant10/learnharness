@@ -1,3 +1,5 @@
+import { IOS_TURN_ERROR, iosChatSubmission, iosErrorResponse } from "./ios-api.ts";
+import { isTailscaleRequest } from "./tailscale-access.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import { studyGoalsAfterSettle } from "./study-goals.ts";
 import {
@@ -210,6 +212,11 @@ export async function handleChatRequest(
 	} catch {
 		return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	}
+	if (isTailscaleRequest(req.headers)) {
+		const submission = iosChatSubmission(body);
+		if (!submission) return iosErrorResponse(400);
+		return handleChatInput(submission.chatId, submission.input, buildAgent, sideContext, true);
+	}
 	const chatId = typeof body.chatId === "string" ? body.chatId : "";
 	if (!chatId) return Response.json({ error: "Unknown chat" }, { status: 404 });
 	let input: TurnInput;
@@ -234,7 +241,9 @@ export async function handleChatInput(
 	input: TurnInput,
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
+	remote = false,
 ): Promise<Response> {
+	const logError = remote ? () => console.error("[tailscale] Study turn failed.") : console.error;
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
 	if (!initialRecord) {
@@ -306,7 +315,7 @@ export async function handleChatInput(
 	const conversation = resolveConversationSpec(record.settings, effective.models.strong);
 	if (!conversation) {
 		const envelope = modelsNotConfigured(["strong"]);
-		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
+		if (!remote) console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
 	}
 
@@ -327,7 +336,7 @@ export async function handleChatInput(
 	}
 	if (!providerKeyPresent(conversation.provider)) {
 		const envelope = providerKeyMissingEnvelope(conversation.provider, ["strong"]);
-		console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
+		if (!remote) console.info(`[chat ${chatId}] turn refused — ${JSON.stringify(envelope)}`);
 		return Response.json(envelope, { status: 503 });
 	}
 
@@ -450,7 +459,7 @@ export async function handleChatInput(
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
-			console.error("[plugins] Agent contributions unavailable:", error);
+			logError("[plugins] Agent contributions unavailable:", error);
 		}
 	}
 	const compactedRecord = stores.chatStore.getChat(chatId);
@@ -567,7 +576,7 @@ export async function handleChatInput(
 		const merged = [...record.messages, ...appends];
 		try { stores.chatStore.saveMessages(chatId, merged); inputSaved = true; }
 		catch (err) {
-			console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
+			logError(`[chat ${chatId}] write-ahead persist failed:`, err);
 			return new Response("Your input could not be saved. Please try again.", { status: 500 });
 		}
 		emit("record-changed", { chatId });
@@ -578,7 +587,7 @@ export async function handleChatInput(
 	// stale/remounted client raced a live one — letting it through would
 	// double-run the teacher and clobber the first turn's persist.
 	if (!preparation && !beginTurn(chatId)) {
-		console.info(`[chat ${chatId}] turn already in flight — request rejected`);
+		if (!remote) console.info(`[chat ${chatId}] turn already in flight — request rejected`);
 		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
 	}
 
@@ -624,7 +633,7 @@ export async function handleChatInput(
 			inputSaved = true;
 		}
 	} catch (err) {
-		console.error(`[chat ${chatId}] write-ahead persist failed:`, err);
+		logError(`[chat ${chatId}] write-ahead persist failed:`, err);
 		return new Response("Your input could not be saved. Please try again.", { status: 500 });
 	}
 	// Visibility bookkeeping is not the canonical save. Its failure must
@@ -632,7 +641,7 @@ export async function handleChatInput(
 	try {
 		if (!stagedAutomatic) noteSteersDurable(chatId, merged);
 	} catch (err) {
-		console.error(`[chat ${chatId}] input visibility bookkeeping failed:`, err);
+		logError(`[chat ${chatId}] input visibility bookkeeping failed:`, err);
 	}
 
 	// MONEY CHANNEL (wave 4): one collector per request, fed by the agent's
@@ -854,19 +863,20 @@ export async function handleChatInput(
 			// route through here: they ride the error-result path and reach the
 			// transcript directly (the retry context the model saw).
 			onError: (error) => {
+				if (remote) return IOS_TURN_ERROR;
 				if (conversation.provider === "chatgpt") return chatGPTStreamError(String(error));
 				if (isSubscriptionProvider(conversation.provider)) return nativeSubscriptionError(conversation.provider, String(error));
-				console.error(`[chat ${chatId}] turn error:`, error);
+				logError(`[chat ${chatId}] turn error:`, error);
 				return "An error occurred.";
 			},
-			onSettleError: settlementErrorText,
+			onSettleError: remote ? () => IOS_TURN_ERROR : settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {
 				if (preparation && !preparation.isCurrent()) return;
 				// POST only acknowledges acceptance; the submitter may attach
 				// after this turn has already failed and left the registry.
-				rememberTurnFailure(chatId, reportedErrorText ?? settlementErrorText(error));
+				rememberTurnFailure(chatId, reportedErrorText ?? (remote ? IOS_TURN_ERROR : settlementErrorText(error)));
 				try { applyParkedDismissal(stores.chatStore, chatId); }
-				catch (dismissalError) { console.error(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
+				catch (dismissalError) { logError(`[chat ${chatId}] parked dismissal failed:`, dismissalError); }
 				finally { releaseOwnership(); unregisterLiveAgent(chatId); }
 				// The canonical save may have succeeded before later bookkeeping
 				// threw. Reconcile against actual durability, never replay input
@@ -990,7 +1000,7 @@ export async function handleChatInput(
 		if (stagedAutomatic && requestCycle && !(await requestCycle.admission)) return Response.json({ error: "Automatic follow-up remains deferred in its queue." }, { status: 403 });
 		return Response.json({ ok: true });
 	} catch (err) {
-		console.error(`[chat ${chatId}] turn failed to start:`, err);
+		logError(`[chat ${chatId}] turn failed to start:`, err);
 		if (preparation && inputSaved) {
 			// The answer and outcome are already durable. Report the later
 			// teacher failure through the existing retained stream notice.
@@ -1001,7 +1011,7 @@ export async function handleChatInput(
 	}
 	} catch (err) {
 		if (preparation && inputSaved) {
-			console.error(`[chat ${chatId}] accepted answer continuation failed:`, err);
+			logError(`[chat ${chatId}] accepted answer continuation failed:`, err);
 			rememberTurnFailure(chatId, "Failed to start the turn");
 			return Response.json({ ok: true });
 		}
@@ -1010,7 +1020,7 @@ export async function handleChatInput(
 			return Response.json({ error: preparation.signal.reason instanceof Error ? preparation.signal.reason.message : "Question unavailable" }, { status: 409 });
 		}
 		if (turnClaimed) {
-			console.error(`[chat ${chatId}] turn failed to start:`, err);
+			logError(`[chat ${chatId}] turn failed to start:`, err);
 			return Response.json({ error: "Failed to start the turn" }, { status: 500 });
 		}
 		throw err;
@@ -1018,7 +1028,7 @@ export async function handleChatInput(
 		if (turnClaimed && !handedOff) {
 			try {
 				if (!preparation || preparation.isCurrent()) applyParkedDismissal(stores.chatStore, chatId);
-			} catch (err) { console.error(`[chat ${chatId}] parked dismissal failed:`, err); }
+			} catch (err) { logError(`[chat ${chatId}] parked dismissal failed:`, err); }
 			finally {
 				if (!preparation || preparation.isCurrent()) unregisterLiveAgent(chatId);
 				releaseOwnership();

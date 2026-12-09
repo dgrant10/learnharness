@@ -73,3 +73,7 @@ export { customProviderGet, customProviderMutation } from "./custom-provider-htt
 export { serverNow } from "./clock.ts";
 export { studyGoalsService, studyGoalsErrorResponse, StudyGoalsError, STUDY_IMPORT_MAX_BYTES, type TodayView, type LaunchResult, type IntakeResult } from "./study-goals.ts";
 export { iosScopedResponse, iosChat, iosToday, iosLaunch, iosRehearsal, iosTurnProjector } from "./ios-api.ts";
+
+export { assertSettingsWritable } from "../store/settings.ts";
+export { StoredDataCorruptError } from "../store/stored-data.ts";
+export { listDamagedStores, listResettableStores, resetDamagedStoreToDefaults } from "./store-damage.ts";

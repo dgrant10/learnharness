@@ -65,13 +65,13 @@ test("Markdown containers protect literal code and do not swallow following cont
 });
 test("numeric percentages recover, including percentages inside text groups", () => {
 	for (const [source, expected] of [
-		[math`$60\\%$`, math`$60\%$`],
-		[math`$50\\%+10\\%=60\\%$`, math`$50\%+10\%=60\%$`],
+		[math`$$60\\%$$`, math`$$60\%$$`],
+		[math`$$50\\%+10\\%=60\\%$$`, math`$$50\%+10\%=60\%$$`],
 		[math`$\text{ (50\\%)}$`, math`$\text{ (50\%)}$`],
 	] as const) assert.equal(repairMathForDisplay(source), expected);
 });
 test("numeric row breaks followed by genuine comments are not percentage escapes", () => {
-	const source = "$60\\\\% explanation of this row\nx$";
+	const source = "$n=60\\\\% explanation of this row\nx$";
 	assert.equal(repairMathForDisplay(source), source);
 	const ambiguous = math`$x\\%$`;
 	assert.equal(repairMathForDisplay(ambiguous), ambiguous);
@@ -103,7 +103,7 @@ test("legacy compatibility and recovery share code barriers, including tilde and
 		assert.equal(repairMathForDisplay(source), source);
 		assert.equal(transformMathDelimiters(source), source);
 	}
-	const comment = "$60% " + math`\n\n` + "\nx$";
+	const comment = "$n=60% " + math`\n\n` + "\nx$";
 	assert.equal(repairMathForDisplay(comment), comment);
 });
 test("escaped fenced code blocks recover with physical newlines and language tags", () => {
@@ -128,8 +128,8 @@ test("recovery converges after one pass, including multiple debris characters", 
 	}
 });
 test("over-escaped control spaces before units recover while genuine row breaks stay intact", () => {
-	const unitQuestion = math`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$1\\ \\text{mm}^2$）的导线，电阻 $R$ 是多少？`;
-	const expectedQuestion = math`某材料电导率 $\sigma = 10^{6}\ \text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\ \text{m}$、横截面积 $A = 10^{-6}\ \text{m}^2$（$1\ \text{mm}^2$）的导线，电阻 $R$ 是多少？`;
+	const unitQuestion = math`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$$1\\ \\text{mm}^2$$）的导线，电阻 $R$ 是多少？`;
+	const expectedQuestion = math`某材料电导率 $\sigma = 10^{6}\ \text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\ \text{m}$、横截面积 $A = 10^{-6}\ \text{m}^2$（$$1\ \text{mm}^2$$）的导线，电阻 $R$ 是多少？`;
 	assert.equal(repairMathForDisplay(unitQuestion), expectedQuestion);
 	assert.equal(repairMathForDisplay(expectedQuestion), expectedQuestion);
 
@@ -157,8 +157,8 @@ test("over-escaped control spaces before units recover while genuine row breaks 
 test("control-space recovery requires unit-like evidence and keeps genuine rows and comments", () => {
 	for (const [source, expected] of [
 		[math`$a \\ \\frac{b}{c}$`, math`$a \\ \frac{b}{c}$`],
-		[math`$2\\ \\alpha$`, math`$2\\ \alpha$`],
-		[math`$2\\ \\;$`, math`$2\\ \;$`],
+		[math`$$2\\ \\alpha$$`, math`$$2\\ \alpha$$`],
+		[math`$$2\\ \\;$$`, math`$$2\\ \;$$`],
 		[math`$\\sigma = 2\\ x=3$`, math`$\sigma = 2\\ x=3$`],
 		[math`$\\sigma = 2\\\\ m$`, math`$\sigma = 2\\\\ m$`],
 		[math`$\\begin{aligned} x &= 1\\\\ \\text{m} &= 2\\end{aligned}$`, math`$\begin{aligned} x &= 1\\ \text{m} &= 2\end{aligned}$`],
@@ -167,8 +167,8 @@ test("control-space recovery requires unit-like evidence and keeps genuine rows 
 		assert.equal(repairMathForDisplay(expected), expected);
 	}
 	for (const source of [
-		math`$2\\ m$`,
-		math`$2\\ \text{m}$`,
+		math`$$2\\ m$$`,
+		math`$$2\\ \text{m}$$`,
 		math`$\begin{aligned} x &= 1\\ \text{m} &= 2\end{aligned}$`,
 		math`$\substack{1\\ \text{m}}$`,
 		"$$\nx % " + math`2\\ \\text{m}` + "\ny\n$$",

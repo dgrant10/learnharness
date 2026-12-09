@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckIcon, CircleIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PencilIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
-import { isStudyAnswerKeyName, isSuspiciousStudySourceName, renormalizeWeights, weightsTotal100 } from "@/src/core";
+import { isStudyAnswerKeyName, isSuspiciousStudySourceName, renormalizeWeights, watchTodayRefresh, weightsTotal100 } from "@/src/core";
 import type {
 	ExamPart,
 	ExamProposal,
@@ -36,6 +36,10 @@ interface TodayView {
 	progress: GoalProgress[];
 	settings: StudySettings;
 	sources: StudySource[];
+	/** Short notices from the server, e.g. a practice session's progress awaiting a retry. */
+	warnings?: string[];
+	/** One-time notices from the server (shown once, then gone). */
+	notices?: string[];
 	rehearsals: Record<string, RehearsalSummary>;
 }
 
@@ -85,6 +89,11 @@ export function StudyGoalsScreen() {
 		}
 	}, [tz]);
 	useEffect(() => { void refresh(); }, [refresh]);
+	// Reload when the window regains focus and once after the logical day rolls over.
+	const dayStartHour = view?.settings.dayStartHour ?? 4;
+	useEffect(() => watchTodayRefresh({
+		refresh: () => void refresh(), tz, dayStartHour, focusTarget: window, visibilityTarget: document,
+	}), [refresh, tz, dayStartHour]);
 
 	const run = async (key: string, fn: () => Promise<void>) => {
 		setBusy(key);
@@ -128,6 +137,8 @@ export function StudyGoalsScreen() {
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-6">
 					{error && <p role="alert" className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">{error}</p>}
+					{view?.warnings?.map((warning) => <p key={warning} role="status" data-testid="study-warning" className="rounded-md border border-warning/40 px-3 py-2 text-sm text-warning">{warning}</p>)}
+					{view?.notices?.map((notice) => <p key={notice} role="status" data-testid="study-notice" className="rounded-md border px-3 py-2 text-sm text-muted-foreground">{notice}</p>)}
 					{adding && <AddExam tz={tz} onCancel={() => setAdding(false)} onDone={async () => { setAdding(false); await refresh(); }} />}
 					{!view ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : (
 						<>

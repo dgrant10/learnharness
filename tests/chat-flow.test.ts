@@ -917,6 +917,19 @@ describe("canonical persistence failures", () => {
 		} finally { chatStore.saveMessages = save; }
 	});
 
+	it("reports a classified failure with a short fixed message, never provider detail", async () => {
+		const { engine } = scriptedTeacher(() => [() => fauxAssistantMessage([fauxText("Synthetic response")])]);
+		const chat = createConfiguredChat("Test: classified settlement failure");
+		createdChats.push(chat.id);
+		const appendUsage = chatStore.appendTurnUsage;
+		chatStore.appendTurnUsage = () => { throw new Error("429 Too Many Requests from https://api.example.test/v1 key sk-secret-123"); };
+		try {
+			const body = await drainTurn(post(chat.id, { type: "text", text: "go" }), opts => createTeacherAgent(undefined, { engine, messages: opts.messages, onUsage: opts.onUsage }));
+			const errorText = eventsOf(body).find(e => e.type === "error")?.errorText;
+			assert.equal(errorText, "The model is rate-limited right now. Wait a minute and try again.");
+		} finally { chatStore.appendTurnUsage = appendUsage; }
+	});
+
 	it("does not redeliver a persisted learner steer after usage bookkeeping fails", async () => {
 		const { engine } = scriptedTeacher(() => [() => fauxAssistantMessage([fauxText("Synthetic response")])]);
 		const chat = createConfiguredChat("Test: post-save bookkeeping failure");

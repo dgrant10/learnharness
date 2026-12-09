@@ -68,7 +68,7 @@ const submit = (name: string, args: unknown, id = "t1") => () => fauxAssistantMe
 function service(engine: PiEngine | null) {
 	return createStudyGoalsService({
 		store: store(),
-		chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), stampSettings: () => {} },
+		chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), listChats: () => stores.chatStore.listChats(), stampSettings: () => {} },
 		proposerEngine: async () => engine ?? { refused: new StudyGoalsError("no model", 503) },
 		convertPdf: async () => ({ kind: "converted", text: "pdf text" }),
 		resolveLearnerPath: (p) => path.resolve(p),

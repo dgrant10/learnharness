@@ -1,10 +1,10 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mathFromMarkdown } from "mdast-util-math";
-import { math } from "micromark-extension-math";
+import { currencyAwareMath } from "@/src/core";
 
 function parseMarkdown(text: string) {
 	return fromMarkdown(text, {
-		extensions: [math({ singleDollarTextMath: true })],
+		extensions: [currencyAwareMath()],
 		mdastExtensions: [mathFromMarkdown()],
 	});
 }
@@ -44,7 +44,7 @@ function endsWithGap(text: string): boolean {
 				const offset = child.position?.start.offset;
 				if (offset === undefined || offset >= start) continue;
 				const limit = child.position?.end.offset;
-				if (child.type === "text" && limit !== undefined && /(?<!\\)(?:\$|\\(?:\(|\[))/u.test(text.slice(offset, Math.min(start, limit)))) return false;
+				if (child.type === "text" && limit !== undefined && /(?<!\\)(?:\$(?![0-9])|\\(?:\(|\[))/u.test(text.slice(offset, Math.min(start, limit)))) return false;
 				if ("children" in child) inline.push(...child.children);
 			}
 		}

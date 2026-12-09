@@ -1,10 +1,37 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it, mock } from "node:test";
-import { boundedSmokeOperation, stopOwnedSmokeServer } from "../scripts/lib/owned-smoke-lifetime.mjs";
+import { boundedSmokeOperation, startOwnedSmokeServer, stopOwnedSmokeServer } from "../scripts/lib/owned-smoke-lifetime.mjs";
 
 describe("learner-image smoke owned lifetimes", () => {
+	it("rejects data outside its profile before spawning and records only the owned PID", async () => {
+		const profile = fs.mkdtempSync(path.join(os.tmpdir(), "lh-owned-smoke-test-"));
+		const pidPath = path.join(profile, "smoke-server.pid");
+		const env = { LH_DATA_DIR: path.join(profile, "data"), LH_AUTH_FILE: path.join(profile, "auth.json") };
+		let server;
+		try {
+			await assert.rejects(startOwnedSmokeServer({
+				profile, cwd: profile, env: { ...env, LH_DATA_DIR: process.cwd() },
+				args: () => assert.fail("unsafe profile reached spawn"),
+			}), /inside its temporary profile/);
+			assert.equal(fs.existsSync(pidPath), false);
+			server = await startOwnedSmokeServer({
+				profile, cwd: profile, env, args: () => ["-e", "setInterval(() => {}, 1000)"],
+			});
+			assert.equal(Number(fs.readFileSync(pidPath, "utf8")), server.child.pid);
+			assert.ok(server.port > 0);
+			await server.stop();
+			assert.equal(fs.existsSync(pidPath), false);
+		} finally {
+			await server?.stop();
+			fs.rmSync(profile, { recursive: true, force: true });
+		}
+	});
+
 	it("a never-resolving diagnostic cannot prevent finally cleanup", { timeout: 3000 }, async () => {
 		let cleaned = false;
 		let diagnosticStarted = false;

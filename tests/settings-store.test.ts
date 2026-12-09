@@ -125,9 +125,12 @@ describe("the settings store", () => {
 		assert.deepEqual(out.graph, { enabled: true }); // siblings survive
 	});
 
-	it("corrupt settings.json → null (first-boot semantics), never throws", () => {
+	it("quarantines corrupt settings and keeps file access blocked", () => {
 		fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+		fs.rmSync(path.join(path.dirname(SETTINGS_FILE), ".backups"), { recursive: true, force: true }); // earlier writes made backups
 		fs.writeFileSync(SETTINGS_FILE, "{not json", "utf-8");
-		assert.equal(readSettings(), null);
+		assert.deepEqual(readSettings()?.agent?.fileAccess, { restricted: true, folders: [] });
+		assert.equal(fs.existsSync(SETTINGS_FILE), false);
+		assert.throws(() => writeSettings({ version: 1 }), /no usable backup/);
 	});
 });

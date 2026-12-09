@@ -397,8 +397,8 @@ describe("math rendering (streamdown + KaTeX)", () => {
 	it("quiz cards render math in question, options, and explanation", () => {
 		const mathQuiz = {
 			question: "What is $\\frac{dy}{dx}$ of $y = x^2$?",
-			options: [{ label: "$2x$" }, { label: "$x^2$" }, { label: "$x$" }],
-			correctAnswer: "$2x$",
+			options: [{ label: "$$2x$$" }, { label: "$x^2$" }, { label: "$x$" }],
+			correctAnswer: "$$2x$$",
 			explanation: "The power rule gives $\\frac{dy}{dx} = 2x$.",
 		};
 		const pendingHtml = renderDock({ toolName: "quiz", toolCallId: "m1", input: mathQuiz as never });
@@ -416,7 +416,7 @@ describe("math rendering (streamdown + KaTeX)", () => {
 			createdAt: new Date().toISOString(),
 		};
 		const answeredHtml = renderToStaticMarkup(
-			<AnsweredCard answer={buildAnswer(qd, { values: ["$2x$"] })} />,
+			<AnsweredCard answer={buildAnswer(qd, { values: ["$$2x$$"] })} />,
 		);
 		assert.ok(answeredHtml.includes("katex"), "answered card: option/explanation math renders");
 	});
@@ -801,7 +801,7 @@ describe("question context renders as markdown everywhere (owner, 2026-10-12)", 
 	it("settled quiz card keeps the details line; quiz options stay description-less", () => {
 		const input = {
 			question: "Typical sets?",
-			details: "Recall $2^{nH(X)}$ — the asymptotic equipartition bound.",
+			details: "Recall $$2^{nH(X)}$$ — the asymptotic equipartition bound.",
 			options: [
 				{ label: "$\\approx 2^{nH(X)}$", value: "a" },
 				{ label: "$nH(X)$", value: "b" },

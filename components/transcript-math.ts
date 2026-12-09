@@ -7,7 +7,10 @@ import type { Plugin, Transformer } from "unified";
 const math = createMathPlugin();
 
 const remarkCurrencyAwareMath: Plugin = function () {
-	const data = this.data();
+	const data = this.data() as {
+		micromarkExtensions?: ReturnType<typeof currencyAwareMath>[];
+		fromMarkdownExtensions?: ReturnType<typeof mathFromMarkdown>[];
+	};
 	(data.micromarkExtensions ??= []).push(currencyAwareMath());
 	(data.fromMarkdownExtensions ??= []).push(mathFromMarkdown());
 };

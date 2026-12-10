@@ -32,6 +32,8 @@ const htmlWithSource: Plugin<[], Root> = function () {
 		const sources: { parent: Root | Element; index: number; tex: string }[] = [];
 		const collect = (parent: Root | Element) => {
 			parent.children.forEach((node, index) => {
+				// TeX digit grouping written in plain prose (`$700{,}000`).
+				if (node.type === "text") node.value = node.value.replace(/(?<=\d)\{,\}(?=\d{3})/g, ",");
 				if (node.type !== "element") return;
 				// Display math is <pre><code class=language-math>; rehype-katex
 				// swaps the whole <pre>. Inline math replaces just its own node.
@@ -39,9 +41,12 @@ const htmlWithSource: Plugin<[], Root> = function () {
 					? node.children.find((child): child is Element => child.type === "element" && child.tagName === "code" && hasClass(child, "language-math"))
 					: node;
 				if (token && (hasClass(token, "language-math") || hasClass(token, "math-inline") || hasClass(token, "math-display"))) {
+					// Models write `9%` inside math; TeX would read that `%` as a
+					// comment and silently drop the rest of the formula.
+					for (const child of token.children) if (child.type === "text") child.value = child.value.replace(/(?<=\d)%/g, "\\%");
 					const tex = token.children.map((child) => child.type === "text" ? child.value : "").join("");
 					sources.push({ parent, index, tex });
-				} else collect(node);
+				} else if (node.tagName !== "code" && node.tagName !== "pre") collect(node);
 			});
 		};
 		collect(tree);

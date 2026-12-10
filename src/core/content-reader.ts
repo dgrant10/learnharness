@@ -4,7 +4,7 @@
 import katex from "katex";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { mathFromMarkdown } from "mdast-util-math";
-import { canOpenSingleDollarMath, currencyAwareMath, isCurrencyDigit } from "./markdown-math.ts";
+import { canOpenSingleDollarMath, currencyAwareMath, isCurrencyDigit, isDigitMath } from "./markdown-math.ts";
 
 export type ContentSpan =
 	| { kind: "prose"; raw: string }
@@ -97,6 +97,14 @@ function literalRanges(text: string): LiteralRange[] {
 		.sort((a, b) => a.start - b.start);
 }
 
+function opensDigitMath(text: string, open: number): boolean {
+	for (let i = open + 1; i < text.length && text[i] !== "\n" && text[i] !== "\r"; i++) {
+		if (text[i] === "\\") i++;
+		else if (text[i] === "$") return isDigitMath(text.slice(open + 1, i), text.charCodeAt(i + 1));
+	}
+	return false;
+}
+
 /** Mirrors the app's native dollar-run and legacy-delimiter conventions,
  * with code and blank paragraphs as inline boundaries. */
 export function readContentSpans(text: string): ContentSpan[] {
@@ -120,7 +128,8 @@ export function readContentSpans(text: string): ContentSpan[] {
 			}
 		} else if (text[i] === "$" && !escaped(text, i)) {
 			const size = runLength(text, i, "$");
-			if (size === 1 && !canOpenSingleDollarMath(text.charCodeAt(i - 1), text.charCodeAt(i + 1))) { i++; continue; }
+			const digit = size === 1 && isCurrencyDigit(text.charCodeAt(i + 1));
+			if (digit ? !opensDigitMath(text, i) : size === 1 && !canOpenSingleDollarMath(text.charCodeAt(i - 1), text.charCodeAt(i + 1))) { i++; continue; }
 			open = "$".repeat(size);
 			const eol = text.indexOf("\n", i + size);
 			const before = text.slice(text.lastIndexOf("\n", i - 1) + 1, i);

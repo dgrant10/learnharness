@@ -34,9 +34,23 @@ function replaceEscapedDollars(content: string): string {
 	return out;
 }
 
+/** Some model output escapes a currency dollar twice (`\\$40`), which shows a
+ * stray backslash and breaks any formula around it. Drop one, outside code. */
+function repairDoubleEscapedDollars(markdown: string): string {
+	if (!markdown.includes("\\\\$")) return markdown;
+	let out = "", pending = "";
+	const flush = () => { out += pending.replace(/(?<!\\)\\\\(?=\$\d)/g, "\\"); pending = ""; };
+	for (const span of readContentSpans(markdown)) {
+		if (span.kind === "code") { flush(); out += span.raw; } else pending += span.raw;
+	}
+	flush();
+	return out;
+}
+
 /** Read old \(...\)/\[...\] syntax without touching literal content or
  * reparsing native math as Markdown. Dollar authoring remains native. */
-export function transformMathDelimiters(markdown: string): string {
+export function transformMathDelimiters(source: string): string {
+	const markdown = repairDoubleEscapedDollars(source);
 	let offset = 0;
 	return readContentSpans(markdown).map(span => {
 		const start = offset; offset += span.raw.length;

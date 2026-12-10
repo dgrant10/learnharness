@@ -2,7 +2,7 @@
 
 /** Readiness ring, status line and "What you need to know" buckets for one exam. */
 import { useEffect, useState } from "react";
-import { DumbbellIcon } from "lucide-react";
+import { DumbbellIcon, LockIcon } from "lucide-react";
 import { readinessGrowth, type Readiness, type ReadinessTopic } from "@/src/core";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -119,7 +119,7 @@ const BUCKETS = [
 	{ key: "notStarted", title: "Not started", chip: "bg-muted-foreground/50" },
 ] as const;
 
-export function KnowledgeBuckets({ readiness, disabled, onPractice }: { readiness: Readiness; disabled: boolean; onPractice: (skillId: string) => void }) {
+export function KnowledgeBuckets({ readiness, locked, disabled, onPractice }: { readiness: Readiness; locked: Record<string, string>; disabled: boolean; onPractice: (skillId: string) => void }) {
 	const detail = (topic: ReadinessTopic) => [`${Math.round(topic.weight)}% of points`, topic.reopened ? "reopened" : null, topic.hint].filter(Boolean).join(" · ");
 	return (
 		<div className="mt-4" data-testid="study-buckets">
@@ -130,7 +130,18 @@ export function KnowledgeBuckets({ readiness, disabled, onPractice }: { readines
 						<span className={cn("size-2.5 rounded-full", chip)} aria-hidden="true" /> {title} ({readiness[key].length})
 					</h4>
 					<ul>
-						{readiness[key].map((topic) => (
+						{readiness[key].map((topic) => locked[topic.skillId] ? (
+							<li key={topic.skillId} className="flex items-center gap-2 py-1" data-testid="study-locked-topic">
+								<LockIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label="Locked" />
+								<span className="min-w-0 flex-1">
+									<span className="block truncate text-sm text-muted-foreground">{topic.name}</span>
+									<span className="block text-xs text-muted-foreground">{detail(topic)} · {locked[topic.skillId]}</span>
+								</span>
+								<button type="button" className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50" disabled={disabled} onClick={() => onPractice(topic.skillId)}>
+									I want this anyway<span className="sr-only">: {topic.name}</span>
+								</button>
+							</li>
+						) : (
 							<li key={topic.skillId} className="flex items-center gap-2 py-1">
 								<button type="button" className="min-w-0 flex-1 rounded px-1 text-left hover:bg-muted disabled:opacity-50" disabled={disabled}
 									onClick={() => onPractice(topic.skillId)} title={`Practice ${topic.name} now`}>

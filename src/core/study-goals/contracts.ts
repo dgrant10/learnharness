@@ -309,5 +309,7 @@ export interface RehearsalResult {
 export interface RehearsalView {
 	id: string;
 	items: RehearsalItem[];
+	/** Time left on the countdown when this view was built. */
+	secondsLeft?: number;
 	result?: RehearsalResult;
 }

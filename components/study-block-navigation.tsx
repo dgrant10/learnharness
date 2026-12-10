@@ -9,8 +9,6 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { LockIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { GrowthCue, READINESS_POLL_MS, ReadinessRing, useGrowthCue } from "@/components/study-readiness";
-import { goalReadiness, type GoalProgress, type Readiness, type StudyGoal } from "@/src/core";
 import { OPENING_PROMPT_FAILURE, stashOpeningPrompt } from "@/components/opening-prompt";
 import { GrowthCue, READINESS_POLL_MS, ReadinessRing, useGrowthCue } from "@/components/study-readiness";
 import { goalReadiness, type ActivityType, type GoalProgress, type GuideStep, type Readiness, type StudyGoal } from "@/src/core";

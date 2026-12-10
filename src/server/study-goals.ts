@@ -723,6 +723,16 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			};
 		},
 
+		/** The exam behind a study chat, with its progress; null for other chats. */
+		chatReadiness(chatId: string, now: number) {
+			service.reconcileChat(chatId);
+			const record = store.read();
+			const goalId = record.activities.find((a) => a.chatId === chatId)?.goalId;
+			const goal = record.goals.find((g) => g.id === goalId);
+			if (!goal) return null;
+			return { goal, progress: goalProgress(record, store.readEvidence(), goal, now), dayStartHour: record.settings.dayStartHour };
+		},
+
 		studyChat(chatId: string): boolean {
 			try {
 				return store.read().activities.some((a) => a.chatId === chatId);

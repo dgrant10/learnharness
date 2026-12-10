@@ -9,3 +9,4 @@ export * from "./canvas-manifest.ts";
 export * from "./evidence.ts";
 export * from "./refresh.ts";
 export * from "./fingerprint.ts";
+export * from "./readiness.ts";

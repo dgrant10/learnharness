@@ -8,14 +8,14 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckIcon, CircleIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PencilIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
-import { isStudyAnswerKeyName, isSuspiciousStudySourceName, renormalizeWeights, watchTodayRefresh, weightsTotal100 } from "@/src/core";
+import { CheckIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PencilIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
+import { goalReadiness, isStudyAnswerKeyName, isSuspiciousStudySourceName, renormalizeWeights, watchTodayRefresh, weightsTotal100 } from "@/src/core";
 import type {
 	ExamPart,
 	ExamProposal,
 	GoalProgress,
 	ProposalRecord,
-	SkillStatus,
+	Readiness,
 	StudyGoal,
 	StudySettings,
 	StudySkill,
@@ -24,6 +24,7 @@ import type {
 	TodayBlock,
 	TodayQueue,
 } from "@/src/core";
+import { KnowledgeBuckets, READINESS_POLL_MS, ReadinessMeter, ReadinessRow } from "@/components/study-readiness";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -69,8 +70,6 @@ export function goalLabel(goal?: Pick<StudyGoal, "title" | "course" | "deadline"
 	return [goal.title, goal.course, goal.deadline?.date].filter(Boolean).join(" · ");
 }
 
-const STATUS_LABEL: Record<SkillStatus, string> = { gap: "New", learning: "Learning", reopened: "Reopened", verified: "Verified" };
-
 export function StudyGoalsScreen() {
 	const router = useRouter();
 	const [view, setView] = useState<TodayView | null>(null);
@@ -94,6 +93,22 @@ export function StudyGoalsScreen() {
 	useEffect(() => watchTodayRefresh({
 		refresh: () => void refresh(), tz, dayStartHour, focusTarget: window, visibilityTarget: document,
 	}), [refresh, tz, dayStartHour]);
+	// Progress made elsewhere (another window, a turn still finishing) appears without a reload.
+	const [stale, setStale] = useState(false);
+	useEffect(() => {
+		const timer = setInterval(async () => {
+			if (document.visibilityState === "hidden") return;
+			try {
+				const next = await api<TodayView>(`/api/study-goals?tz=${encodeURIComponent(tz)}`);
+				// Notices are sent once, so a background read must not drop the ones on screen.
+				setView((prev) => ({ ...next, notices: [...new Set([...(prev?.notices ?? []), ...(next.notices ?? [])])] }));
+				setStale(false);
+			} catch {
+				setStale(true);
+			}
+		}, READINESS_POLL_MS);
+		return () => clearInterval(timer);
+	}, [tz]);
 
 	const run = async (key: string, fn: () => Promise<void>) => {
 		setBusy(key);
@@ -127,6 +142,11 @@ export function StudyGoalsScreen() {
 		return { goal, skill: goal?.skills.find((s) => s.id === b.skillId) };
 	};
 
+	const exams = (view?.goals ?? []).flatMap((goal) => {
+		const progress = view!.progress.find((p) => p.goalId === goal.id);
+		return progress ? [{ goal, readiness: goalReadiness(goal, progress, now, tz, view!.settings.dayStartHour) }] : [];
+	});
+
 	return (
 		<div className="flex h-dvh min-w-0 flex-col">
 			<TopBar>
@@ -139,15 +159,21 @@ export function StudyGoalsScreen() {
 					{error && <p role="alert" className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">{error}</p>}
 					{view?.warnings?.map((warning) => <p key={warning} role="status" data-testid="study-warning" className="rounded-md border border-warning/40 px-3 py-2 text-sm text-warning">{warning}</p>)}
 					{view?.notices?.map((notice) => <p key={notice} role="status" data-testid="study-notice" className="rounded-md border px-3 py-2 text-sm text-muted-foreground">{notice}</p>)}
+					{stale && <p role="status" className="text-xs text-muted-foreground">Progress is not updating right now. Retrying.</p>}
 					{adding && <AddExam tz={tz} onCancel={() => setAdding(false)} onDone={async () => { setAdding(false); await refresh(); }} />}
 					{!view ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : (
 						<>
+							{exams.length > 0 && (
+								<ul aria-label="Exam readiness" className="grid gap-2 sm:grid-cols-2">
+									{exams.map(({ goal, readiness }) => <ReadinessRow key={goal.id} goalId={goal.id} label={goalLabel(goal)} readiness={readiness} />)}
+								</ul>
+							)}
 							<TodayCard view={view} now={now} busy={busy} skillName={skillName} onStart={(b) => launch(b.goalId, b.skillId, b.type)} onOpen={(chatId) => router.push(`/chat/${chatId}`)} onSkip={(b) => skip(b.goalId, b.skillId)} onBudget={setBudget} />
 							{view.goals.length === 0 && !adding && (
 								<p className="text-sm text-muted-foreground">No exams yet. Add one from your syllabus, study guide or a Canvas exam folder.</p>
 							)}
-							{view.goals.map((goal) => (
-								<ExamPath key={goal.id} goal={goal} progress={view.progress.find((p) => p.goalId === goal.id)} now={now} busy={busy}
+							{exams.map(({ goal, readiness }) => (
+								<ExamPath key={goal.id} goal={goal} readiness={readiness} busy={busy}
 									tz={tz} sourceName={(id) => view.sources.find((x) => x.id === id)?.name ?? "source"} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)}
 									sources={view.sources.filter((source) => goal.sourceIds.includes(source.id))} onRefresh={refresh} rehearsal={view.rehearsals[goal.id]} />
 							))}
@@ -222,15 +248,14 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 	);
 }
 
-function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause, onSave, sources, onRefresh, rehearsal }: {
-	goal: StudyGoal; sources: StudySource[]; onRefresh: () => Promise<void>; rehearsal?: RehearsalSummary; progress?: GoalProgress; now: number; busy: string | null; tz: string; sourceName: (id: string) => string;
+function ExamPath({ goal, readiness, busy, tz, sourceName, onLaunch, onPause, onSave, sources, onRefresh, rehearsal }: {
+	goal: StudyGoal; sources: StudySource[]; onRefresh: () => Promise<void>; rehearsal?: RehearsalSummary; readiness: Readiness; busy: string | null; tz: string; sourceName: (id: string) => string;
 	onLaunch: (skillId: string, type?: "teach" | "practice") => void; onPause: () => void; onSave: (body: unknown) => Promise<void>;
 }) {
 	const [editing, setEditing] = useState(false);
 	const [reconfirm, setReconfirm] = useState<ProposalRecord | null>(null);
 	const [reconfirmError, setReconfirmError] = useState<string>();
 	const eligible = sources.filter((source) => !source.excluded && !isStudyAnswerKeyName(source.name));
-	const verifiedPct = Math.round(progress?.verifiedWeight ?? 0);
 	async function startReconfirm() {
 		setReconfirmError(undefined);
 		try {
@@ -253,12 +278,12 @@ function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause
 		);
 	}
 	return (
-		<section aria-label={goal.title} className={cn("rounded-xl border p-4", goal.status === "paused" && "opacity-70")} data-testid="study-exam">
+		<section id={`goal-${goal.id}`} aria-label={goal.title} className={cn("rounded-xl border p-4", goal.status === "paused" && "opacity-70")} data-testid="study-exam">
 			<div className="flex items-start gap-3">
 				<div className="min-w-0 flex-1">
 					<h2 className="truncate text-lg font-medium">{goal.title}</h2>
 					<p className="text-xs text-muted-foreground">
-						{goal.course ? `${goal.course} · ` : ""}{goal.deadline ? `${goal.deadline.date}${goal.deadline.time ? ` ${goal.deadline.time}` : ""} · ${countdown(progress?.deadlineAt ?? null, now)}` : "No date yet"}
+						{goal.course ? `${goal.course} · ` : ""}{goal.deadline ? `${goal.deadline.date}${goal.deadline.time ? ` ${goal.deadline.time}` : ""}` : "No date yet"}
 						{goal.status === "paused" ? " · paused" : ""}
 					</p>
 				</div>
@@ -276,37 +301,14 @@ function ExamPath({ goal, progress, now, busy, tz, sourceName, onLaunch, onPause
 				</div>
 			)}
 			<div className="mt-3">
-				<div className="flex justify-between text-xs text-muted-foreground"><span>Verified {verifiedPct}% of points</span></div>
-				<div className="mt-1 h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={verifiedPct} aria-valuemin={0} aria-valuemax={100}>
-					<div className="h-full rounded-full bg-primary" style={{ width: `${verifiedPct}%` }} />
-				</div>
+				<ReadinessMeter goalId={goal.id} readiness={readiness} />
 			</div>
+			<KnowledgeBuckets readiness={readiness} disabled={busy !== null} onPractice={(skillId) => onLaunch(skillId, "practice")} />
 			{(rehearsal?.available || rehearsal?.inProgress || rehearsal?.score !== undefined) &&
 				<RehearsalPanel goal={goal} summary={rehearsal} onRefresh={onRefresh} />}
 			{sources.length > 0 && <details className="mt-3 text-sm"><summary>Sources</summary>
 				<StudySourceRows sources={sources} onToggle={async () => onRefresh()} />
 			</details>}
-			<ol className="mt-4 flex flex-col">
-				{goal.skills.map((skill, i) => {
-					const status = progress?.skills.find((s) => s.skillId === skill.id)?.status ?? "gap";
-					return (
-						<li key={skill.id} className="relative flex items-center gap-3 py-1.5">
-							{i < goal.skills.length - 1 && <span aria-hidden="true" className="absolute left-[13px] top-8 h-[calc(100%-1rem)] w-px bg-border" />}
-							<button type="button" disabled={busy !== null} onClick={() => onLaunch(skill.id)} title={`Study ${skill.name} now`}
-								className={cn("relative z-10 flex size-7 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-									status === "verified" ? "border-primary bg-primary text-primary-foreground" : status === "gap" ? "border-border bg-background" : "border-primary bg-background text-primary")}>
-								{status === "verified" ? <CheckIcon className="size-3.5" /> : <CircleIcon className="size-2.5" fill={status === "gap" ? "none" : "currentColor"} />}
-								<span className="sr-only">Study {skill.name} now</span>
-							</button>
-							<span className="min-w-0 flex-1 truncate text-sm">{skill.name}</span>
-							<span className="text-xs text-muted-foreground">{STATUS_LABEL[status]} · {Math.round(skill.weight)}%</span>
-							<Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => onLaunch(skill.id, "practice")} title={`Practice ${skill.name} now`} data-testid="study-practice-skill">
-								<DumbbellIcon className="size-3.5" /> Practice<span className="sr-only"> {skill.name}</span>
-							</Button>
-						</li>
-					);
-				})}
-			</ol>
 		</section>
 	);
 }

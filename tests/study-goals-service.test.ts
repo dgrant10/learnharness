@@ -225,6 +225,10 @@ describe("ACT 301 acceptance: import → propose → confirm → Today", () => {
 		const progress = view.progress.find((p) => p.goalId === goalId)!;
 		assert.equal(progress.skills.find((s) => s.skillId === "s2")!.status, "verified");
 		assert.equal(progress.verifiedWeight, 12.5);
+		const header = svc.chatReadiness(day1.chatId, at("2026-12-09", "11:00"))!;
+		assert.equal(header.goal.id, goalId);
+		assert.equal(header.progress.verifiedWeight, 12.5);
+		assert.equal(svc.chatReadiness("not-a-study-chat", at("2026-12-09", "11:00")), null);
 	});
 
 	it("historical mapping informs priority but never Verified", () => {

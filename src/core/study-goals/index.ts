@@ -10,3 +10,4 @@ export * from "./evidence.ts";
 export * from "./refresh.ts";
 export * from "./fingerprint.ts";
 export * from "./readiness.ts";
+export * from "./guide.ts";

@@ -225,10 +225,10 @@ describe("ACT 301 acceptance: import → propose → confirm → Today", () => {
 		const progress = view.progress.find((p) => p.goalId === goalId)!;
 		assert.equal(progress.skills.find((s) => s.skillId === "s2")!.status, "verified");
 		assert.equal(progress.verifiedWeight, 12.5);
-		const header = svc.chatReadiness(day1.chatId, at("2026-12-09", "11:00"))!;
+		const header = svc.chatReadiness(day1.chatId, at("2026-12-09", "11:00"), TZ)!;
 		assert.equal(header.goal.id, goalId);
 		assert.equal(header.progress.verifiedWeight, 12.5);
-		assert.equal(svc.chatReadiness("not-a-study-chat", at("2026-12-09", "11:00")), null);
+		assert.equal(svc.chatReadiness("not-a-study-chat", at("2026-12-09", "11:00"), TZ), null);
 	});
 
 	it("historical mapping informs priority but never Verified", () => {
@@ -500,7 +500,10 @@ describe("exam-ready Study Goals", () => {
 		const stored = createStudyGoalsStore(STUDY_GOALS_DIR).readRehearsal(goalId);
 		assert.ok(stored);
 		assert.ok(!stored.sourceIds.includes(keyId) && !stored.sourceIds.includes(pastId));
-		assert.deepEqual(await service(null).startRehearsal(goalId, false), rehearsal);
+		assert.equal(rehearsal.secondsLeft, 28 * 120, "two minutes a question");
+		const resumed = await service(null).startRehearsal(goalId, false);
+		assert.deepEqual(resumed.items, rehearsal.items);
+		assert.ok(resumed.secondsLeft! <= rehearsal.secondsLeft!, "resuming does not restart the countdown");
 		await assert.rejects(service(null).submitRehearsal(goalId, rehearsal.id, {}, testNow()), /Answer every question/);
 		const evidenceBefore = createStudyGoalsStore(STUDY_GOALS_DIR).readEvidence();
 		const answers = Object.fromEntries(rehearsal.items.map((item, index) => [item.id, item.kind === "problem" ? "my work" : index === 0 ? "1" : "0"]));
@@ -510,5 +513,11 @@ describe("exam-ready Study Goals", () => {
 		assert.equal(submitted.result?.verdicts[0]?.solution, "PRIVATE REHEARSAL KEY");
 		assert.deepEqual(await service(null).submitRehearsal(goalId, rehearsal.id, {}, testNow()), submitted);
 		assert.deepEqual(createStudyGoalsStore(STUDY_GOALS_DIR).readEvidence(), evidenceBefore);
+
+		const again = createFauxCore({});
+		again.setResponses([() => fauxAssistantMessage([fauxToolCall("submit_rehearsal", { multipleChoice, problems: [] })], { stopReason: "toolUse" })]);
+		const second = await service({ model: again.getModel(), streamFn: again.streamSimple }).startRehearsal(goalId, false);
+		const timeUp = await service(null).submitRehearsal(goalId, second.id, { q1: "0" }, serverNow() + 25 * 120_000);
+		assert.equal(timeUp.result?.score, 0.04, "blanks count wrong once time is up");
 	});
 });

@@ -6,13 +6,14 @@
  * Every block opens one Teaching or Practice chat through the ordinary
  * opening-prompt hand-over; the server owns scheduling and evidence.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CheckIcon, DumbbellIcon, GraduationCapIcon, PauseIcon, PlayIcon, PencilIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
-import { goalReadiness, isStudyAnswerKeyName, isSuspiciousStudySourceName, renormalizeWeights, watchTodayRefresh, weightsTotal100 } from "@/src/core";
+import { CheckIcon, DumbbellIcon, GraduationCapIcon, LockIcon, PauseIcon, PlayIcon, PencilIcon, PlusIcon, SkipForwardIcon, XIcon } from "lucide-react";
+import { goalReadiness, READINESS, isStudyAnswerKeyName, isSuspiciousStudySourceName, renormalizeWeights, watchTodayRefresh, weightsTotal100 } from "@/src/core";
 import type {
 	ExamPart,
 	ExamProposal,
+	GoalGuide,
 	GoalProgress,
 	ProposalRecord,
 	Readiness,
@@ -42,9 +43,10 @@ interface TodayView {
 	/** One-time notices from the server (shown once, then gone). */
 	notices?: string[];
 	rehearsals: Record<string, RehearsalSummary>;
+	guides: Record<string, GoalGuide>;
 }
 
-interface RehearsalSummary { available: boolean; inProgress: boolean; score?: number }
+interface RehearsalSummary { available: boolean; inProgress: boolean; score?: number; questions: number }
 
 const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -144,7 +146,7 @@ export function StudyGoalsScreen() {
 
 	const exams = (view?.goals ?? []).flatMap((goal) => {
 		const progress = view!.progress.find((p) => p.goalId === goal.id);
-		return progress ? [{ goal, readiness: goalReadiness(goal, progress, now, tz, view!.settings.dayStartHour) }] : [];
+		return progress ? [{ goal, deadlineAt: progress.deadlineAt, readiness: goalReadiness(goal, progress, now, tz, view!.settings.dayStartHour) }] : [];
 	});
 
 	return (
@@ -172,8 +174,8 @@ export function StudyGoalsScreen() {
 							{view.goals.length === 0 && !adding && (
 								<p className="text-sm text-muted-foreground">No exams yet. Add one from your syllabus, study guide or a Canvas exam folder.</p>
 							)}
-							{exams.map(({ goal, readiness }) => (
-								<ExamPath key={goal.id} goal={goal} readiness={readiness} busy={busy}
+							{exams.map(({ goal, readiness, deadlineAt }) => (
+								<ExamPath key={goal.id} goal={goal} readiness={readiness} guide={view.guides[goal.id]!} deadlineAt={deadlineAt} now={now} busy={busy}
 									tz={tz} sourceName={(id) => view.sources.find((x) => x.id === id)?.name ?? "source"} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)}
 									sources={view.sources.filter((source) => goal.sourceIds.includes(source.id))} onRefresh={refresh} rehearsal={view.rehearsals[goal.id]} />
 							))}
@@ -237,7 +239,7 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 									{b.reason === "deadline48h" ? ` · exam ${countdown(b.deadlineAt, now).toLowerCase()}` : b.reason === "review" ? " · review" : ""}
 								</p>
 							</div>
-							<Button size="sm" disabled={busy !== null} onClick={() => onStart(b)}><PlayIcon className="size-3.5" /> Start</Button>
+							<Button size="sm" variant="outline" disabled={busy !== null} onClick={() => onStart(b)}><PlayIcon className="size-3.5" /> Start</Button>
 							<Button variant="ghost" size="icon" aria-label="Skip until tomorrow" title="Skip until tomorrow" disabled={busy !== null} onClick={() => onSkip(b)}><SkipForwardIcon className="size-4" /></Button>
 						</li>
 					);
@@ -248,14 +250,20 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 	);
 }
 
-function ExamPath({ goal, readiness, busy, tz, sourceName, onLaunch, onPause, onSave, sources, onRefresh, rehearsal }: {
-	goal: StudyGoal; sources: StudySource[]; onRefresh: () => Promise<void>; rehearsal?: RehearsalSummary; readiness: Readiness; busy: string | null; tz: string; sourceName: (id: string) => string;
+function ExamPath({ goal, readiness, guide, deadlineAt, now, busy, tz, sourceName, onLaunch, onPause, onSave, sources, onRefresh, rehearsal }: {
+	goal: StudyGoal; sources: StudySource[]; onRefresh: () => Promise<void>; rehearsal?: RehearsalSummary; readiness: Readiness; guide: GoalGuide; deadlineAt: number | null; now: number; busy: string | null; tz: string; sourceName: (id: string) => string;
 	onLaunch: (skillId: string, type?: "teach" | "practice") => void; onPause: () => void; onSave: (body: unknown) => Promise<void>;
 }) {
 	const [editing, setEditing] = useState(false);
 	const [reconfirm, setReconfirm] = useState<ProposalRecord | null>(null);
 	const [reconfirmError, setReconfirmError] = useState<string>();
 	const eligible = sources.filter((source) => !source.excluded && !isStudyAnswerKeyName(source.name));
+	const nameOf = (skillId: string) => goal.skills.find((s) => s.id === skillId)?.name ?? skillId;
+	const { step } = guide;
+	// Close to the exam with Shaky topics left, a re-check comes before a practice exam.
+	const urgent = deadlineAt !== null && deadlineAt > now && deadlineAt - now <= READINESS.urgentHours * 3_600_000;
+	const recheckFirst = urgent && readiness.status !== "ready" && readiness.shaky.length > 0
+		? nameOf(step?.kind === "recheck" ? step.skillId : readiness.shaky[0]!.skillId) : null;
 	async function startReconfirm() {
 		setReconfirmError(undefined);
 		try {
@@ -303,9 +311,17 @@ function ExamPath({ goal, readiness, busy, tz, sourceName, onLaunch, onPause, on
 			<div className="mt-3">
 				<ReadinessMeter goalId={goal.id} readiness={readiness} />
 			</div>
-			<KnowledgeBuckets readiness={readiness} disabled={busy !== null} onPractice={(skillId) => onLaunch(skillId, "practice")} />
+			{step ? (
+				<div className="mt-3 flex items-center gap-3">
+					<Button disabled={busy !== null} onClick={() => onLaunch(step.skillId, step.type)} data-testid="study-continue"><PlayIcon className="size-4" /> Continue</Button>
+					<span className="min-w-0 truncate text-sm text-muted-foreground">
+						{step.kind === "learn" ? "Learn" : step.kind === "recheck" ? "Re-check" : "Practice"}: {nameOf(step.skillId)}
+					</span>
+				</div>
+			) : goal.status === "active" && !goal.scopeNeedsConfirmation && <p className="mt-3 text-sm text-muted-foreground">Nothing more is due for this exam today.</p>}
+			<KnowledgeBuckets readiness={readiness} locked={guide.locked} disabled={busy !== null} onPractice={(skillId) => onLaunch(skillId, "practice")} />
 			{(rehearsal?.available || rehearsal?.inProgress || rehearsal?.score !== undefined) &&
-				<RehearsalPanel goal={goal} summary={rehearsal} onRefresh={onRefresh} />}
+				<RehearsalPanel goal={goal} summary={rehearsal} unlocked={readiness.status === "ready" || guide.allPassed} recheckFirst={recheckFirst} onRefresh={onRefresh} />}
 			{sources.length > 0 && <details className="mt-3 text-sm"><summary>Sources</summary>
 				<StudySourceRows sources={sources} onToggle={async () => onRefresh()} />
 			</details>}
@@ -567,9 +583,17 @@ function StudySourceRows({ sources, onToggle, disabled }: {
 	);
 }
 
-function RehearsalPanel({ goal, summary, onRefresh }: {
+/** Typed answers survive a reload, so the countdown cannot submit a filled-in exam as blank. */
+const answersKey = (id: string) => `lh.rehearsal.${id}`;
+function savedAnswers(id: string): Record<string, string> {
+	try { return JSON.parse(localStorage.getItem(answersKey(id)) ?? "{}") as Record<string, string>; } catch { return {}; }
+}
+
+function RehearsalPanel({ goal, summary, unlocked, recheckFirst, onRefresh }: {
 	goal: StudyGoal;
 	summary: RehearsalSummary;
+	unlocked: boolean;
+	recheckFirst: string | null;
 	onRefresh: () => Promise<void>;
 }) {
 	const [view, setView] = useState<RehearsalView>();
@@ -577,6 +601,8 @@ function RehearsalPanel({ goal, summary, onRefresh }: {
 	const [withProblems, setWithProblems] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState<string>();
+	const [endsAt, setEndsAt] = useState<number>();
+	const [secondsLeft, setSecondsLeft] = useState<number>();
 
 	async function request(submit: boolean) {
 		setError(undefined);
@@ -584,7 +610,9 @@ function RehearsalPanel({ goal, summary, onRefresh }: {
 		try {
 			const payload = submit && view ? { id: view.id, answers } : { withProblems };
 			const next = await api<RehearsalView>("/api/study-goals/rehearsal", json("POST", { goalId: goal.id, ...payload }));
-			if (next.id !== view?.id) setAnswers({});
+			if (next.id !== view?.id) setAnswers(savedAnswers(next.id));
+			setEndsAt(next.secondsLeft === undefined ? undefined : Date.now() + next.secondsLeft * 1000);
+			setSecondsLeft(next.secondsLeft);
 			setView(next);
 			await onRefresh();
 		} catch (failure) {
@@ -594,20 +622,53 @@ function RehearsalPanel({ goal, summary, onRefresh }: {
 		}
 	}
 	const score = view?.result?.score ?? summary.score;
-	const answering = view && !view.result;
+	const answering = !!view && !view.result;
+	// The countdown calls the latest request, which holds the latest answers.
+	const requestRef = useRef(request);
+	requestRef.current = request;
+	useEffect(() => {
+		if (!answering || endsAt === undefined) return;
+		let timer: ReturnType<typeof setInterval> | undefined;
+		const tick = () => {
+			const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+			setSecondsLeft(left);
+			if (left > 0) return;
+			clearInterval(timer);
+			void requestRef.current(true);
+		};
+		timer = setInterval(tick, 1000);
+		tick();
+		return () => clearInterval(timer);
+	}, [answering, endsAt]);
+	useEffect(() => {
+		if (!view || view.result) return;
+		try { localStorage.setItem(answersKey(view.id), JSON.stringify(answers)); } catch { /* answers then live only on this screen */ }
+	}, [view, answers]);
+	const start = () => void request(false);
+	const anyway = <button type="button" className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50" disabled={pending} onClick={start}>{pending ? "Preparing…" : "I want this anyway"}</button>;
 	return (
-		<section aria-label="Exam rehearsal" className="mt-4 rounded-lg border p-3">
+		<section aria-label="Practice exam" className="mt-4 rounded-lg border p-3">
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h3 className="text-sm font-medium">Exam rehearsal</h3>
+				<h3 className="text-sm font-medium">Practice exam</h3>
 				<p className="text-xs text-muted-foreground">{score === undefined ? "No score yet" : `Latest score ${Math.round(score * 100)}%`} · Target {Math.round(goal.mockTarget * 100)}%</p>
 			</div>
-			{!answering && (summary.available || summary.inProgress) && <div className="mt-2 flex flex-wrap items-center gap-3">
-				<Button size="sm" disabled={pending} onClick={() => void request(false)}>
-					{pending ? "Preparing…" : summary.inProgress ? "Resume rehearsal" : "Start 25-question rehearsal"}
-				</Button>
+			{!answering && (summary.available || summary.inProgress) && <div className="mt-2 flex flex-wrap items-center gap-3" data-testid="study-practice-exam">
+				{summary.inProgress ? (
+					<Button size="sm" variant="outline" disabled={pending} onClick={start}>{pending ? "Preparing…" : "Resume practice exam"}</Button>
+				) : recheckFirst ? (
+					<><span className="text-sm">Next: re-check {recheckFirst}</span>{anyway}</>
+				) : unlocked ? (
+					<Button size="sm" variant="outline" disabled={pending} onClick={start}>{pending ? "Preparing…" : "Take a practice exam"}</Button>
+				) : (
+					<><span className="flex items-center gap-1.5 text-xs text-muted-foreground"><LockIcon className="size-3.5" aria-label="Locked" /> Practice exam unlocks when you're Ready or every topic has 2 correct answers.</span>{anyway}</>
+				)}
+				<span className="text-xs text-muted-foreground">{summary.questions} questions · {summary.questions * 2} min</span>
 				{!summary.inProgress && goal.format.parts.some((part) => part.itemType === "problem" && part.itemCount === 3) &&
-					<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={withProblems} onChange={(event) => setWithProblems(event.target.checked)} /> Include 3 worked problems</label>}
+					<label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={withProblems} onChange={(event) => setWithProblems(event.target.checked)} /> Include 3 worked problems (+6 min)</label>}
 			</div>}
+			{answering && secondsLeft !== undefined && <p role="timer" className="sticky top-0 z-20 mt-3 rounded-md border bg-card px-3 py-1.5 text-sm font-medium" data-testid="study-exam-timer">
+				{Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")} left · submits at zero, blanks count wrong
+			</p>}
 			{view && <ol className="mt-3 list-decimal space-y-4 pl-5 text-sm">
 				{view.items.map((item) => {
 					const verdict = view.result?.verdicts.find((row) => row.itemId === item.id);
@@ -629,8 +690,8 @@ function RehearsalPanel({ goal, summary, onRefresh }: {
 					</li>;
 				})}
 			</ol>}
-			{answering && <Button className="mt-4" size="sm" disabled={pending || !view.items.every((item) => answers[item.id]?.trim())} onClick={() => void request(true)}>
-				{pending ? "Grading…" : "Submit rehearsal"}
+			{answering && <Button className="mt-4" size="sm" disabled={pending || (secondsLeft !== 0 && !view.items.every((item) => answers[item.id]?.trim()))} onClick={() => void request(true)}>
+				{pending ? "Grading…" : "Submit practice exam"}
 			</Button>}
 			{error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
 		</section>

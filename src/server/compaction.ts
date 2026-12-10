@@ -27,6 +27,7 @@
  * marker's id.
  */
 
+import { logProviderError } from "../agent/provider-error-log.ts";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Usage } from "@earendil-works/pi-ai";
 import {
@@ -241,7 +242,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			kind: deps.kind,
 		});
 	} catch (err) {
-		console.error(`[chat ${chatId}] compaction failed:`, err);
+		logProviderError(`[chat ${chatId}] compaction failed:`, err);
 		return;
 	}
 
@@ -293,7 +294,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 		// A failed compaction leaves the record untouched — the next
 		// turn-start gate retries (the same self-healing law as the
 		// extraction trigger).
-		console.error(`[chat ${chatId}] compaction failed:`, err);
+		logProviderError(`[chat ${chatId}] compaction failed:`, err);
 	} finally {
 		emit("compaction-changed", { chatId, running: false });
 	}

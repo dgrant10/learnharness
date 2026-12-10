@@ -1,0 +1,10 @@
+[
+  "GET /api/study-goals",
+  "POST /api/study-goals/launch",
+  "POST /api/study-goals/skip",
+  "POST /api/study-goals/navigate",
+  "POST /api/study-goals/rehearsal",
+  "POST /api/chat",
+  "GET /api/chats/:id",
+  "GET /api/chats/:id/stream"
+]

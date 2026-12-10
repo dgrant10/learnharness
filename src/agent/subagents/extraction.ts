@@ -1,4 +1,5 @@
 import * as crypto from "node:crypto";
+import { logProviderError } from "../provider-error-log.ts";
 import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type, type Static, type TSchema } from "typebox";
@@ -957,7 +958,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				try {
 					resolved = stageEngine(role, undefined);
 				} catch (err) {
-					console.error(`[extraction] stage ${role} engine unavailable:`, err);
+					logProviderError(`[extraction] stage ${role} engine unavailable:`, err);
 					throw new ExtractionStageUnavailableError(role, provider, { cause: err });
 				}
 				if (!resolved) {
@@ -970,7 +971,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			try {
 				return [role, stageEngine(role, override)];
 			} catch (err) {
-				console.error(`[extraction] stage ${role} engine unavailable:`, err);
+				logProviderError(`[extraction] stage ${role} engine unavailable:`, err);
 				throw new ExtractionStageUnavailableError(role, undefined, { cause: err });
 			}
 		});
@@ -1254,7 +1255,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (err instanceof Error && err.name === "AbortError") aborted = true;
 			else {
 				failed++;
-				console.error(`[extraction ${sourceId}] job failed (isolated):`, err);
+				logProviderError(`[extraction ${sourceId}] job failed (isolated):`, err);
 			}
 		}
 		if (aborted)
@@ -1262,7 +1263,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				`[extraction ${sourceId}] aborted — merged chunks keep their coverage, the rest stay uncovered for the next run`,
 			);
 		if (failed > 0)
-			console.error(`[extraction ${sourceId}] ${failed} job(s) failed; successful jobs still merged`);
+			logProviderError(`[extraction ${sourceId}] ${failed} job(s) failed; successful jobs still merged`);
 		return stats;
 	}
 
@@ -1356,7 +1357,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			if (!(err instanceof Error && err.name === "AbortError") && chatStore.getChat(chatId)) {
 				setExtractionError(chatId, formatExtractionError(err));
 			}
-			console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
+			logProviderError(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			throw err;
 		} finally {
 			inFlight.delete(chatId);
@@ -1425,7 +1426,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 				if (chatStore.getChat(chatId)) {
 					setExtractionError(chatId, formatExtractionError(err));
 				}
-				console.error(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
+				logProviderError(`[extraction ${chatId}] pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			}
 			throw err;
 		} finally {
@@ -1441,7 +1442,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 		const started = await startExtraction(chatId);
 		if (started.status === "not_found") {
 			const err = new Error(`Chat not found: ${chatId}`);
-			console.error(`[extraction ${chatId}] pipeline failed:`, err);
+			logProviderError(`[extraction ${chatId}] pipeline failed:`, err);
 			throw err;
 		}
 		if (started.status !== "started") return { nodes: 0, chains: 0 };
@@ -1622,7 +1623,7 @@ export function createExtractionPipeline(deps: ExtractionPipelineDeps): Extracti
 			);
 			return stats;
 		} catch (err) {
-			console.error(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
+			logProviderError(`[extraction ${id}] notes pipeline failed (${Math.round(performance.now() - t0)}ms):`, err);
 			if (err instanceof NotesImportError || err instanceof ModelsNotConfiguredError || err instanceof ProviderKeyMissingError) throw err;
 			throw new NotesImportError(err instanceof Error && err.name === "AbortError" ? "aborted" : "failed", mergedStats,
 				err instanceof Error ? err.message : String(err), { cause: err });

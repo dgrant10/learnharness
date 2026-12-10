@@ -1,4 +1,5 @@
 import type { Agent, AgentEvent, AgentMessage } from "@earendil-works/pi-agent-core";
+import { logProviderError } from "../../agent/provider-error-log.ts";
 import { ToolCallIdUniquifier } from "./call-ids.ts";
 import type { ChatGPTRequestCycle } from "../../agent/chatgpt-request-cycle.ts";
 import { pluginQuestionLedgerFor } from "../../agent/plugin-question-tools.ts";
@@ -73,6 +74,8 @@ export type TurnWireEvent =
 	| { type: "message_update"; message: AgentMessage }
 	| { type: "error"; errorText: string };
 
+export type TurnEventProjection = (event: TurnWireEvent) => object | undefined;
+
 export interface PiTurnSpec {
 	/** Fresh reference cargo for an already-selected native run, including
 	 * an admission-recovery run. This hook never schedules a run itself. */
@@ -120,7 +123,7 @@ export interface PiTurnHandle {
 	/** A fresh subscriber stream: FULL replay of the log, then live events
 	 *  until the turn settles (ending [DONE]). Cancelling it detaches the
 	 *  view only — the turn runs on. */
-	subscribe(): ReadableStream<Uint8Array>;
+	subscribe(project?: TurnEventProjection): ReadableStream<Uint8Array>;
 	/** The remote kill — the ONLY way a running turn dies early: sawAbort +
 	 *  agent.abort(); the loop's agent_end does the rest (the settle seam
 	 *  persists the partial transcript to every listener). */
@@ -237,9 +240,9 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			const mapped = (uniquifier?.remapSettled(settled_) as AgentMessage[]) ?? settled_;
 			onFinish(questions?.settled(settled_, mapped) ?? mapped, sawAbort);
 		} catch (err) {
-			console.error("[turn] settlement failed:", err);
+			logProviderError("[turn] settlement failed:", err);
 			try { onSettleFailure?.(err, reportedErrorText); }
-			catch (cleanupError) { console.error("[turn] settlement cleanup failed:", cleanupError); }
+			catch (cleanupError) { logProviderError("[turn] settlement cleanup failed:", cleanupError); }
 			if (reportedErrorText === undefined) {
 				reportedErrorText = onSettleError?.(err) ?? "An error occurred.";
 				send({ type: "error", errorText: reportedErrorText });
@@ -296,10 +299,10 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 			// agent already settled (agent_end reached before the throw),
 			// the seam has run — never settle twice.
 			if (settled) {
-				console.error("[turn] error after settlement:", err);
+				logProviderError("[turn] error after settlement:", err);
 				return;
 			}
-			console.error("[turn] agent loop failed:", err);
+			logProviderError("[turn] agent loop failed:", err);
 			reportedErrorText = onError?.(err) ?? "An error occurred.";
 			send({ type: "error", errorText: reportedErrorText });
 			settleWith();
@@ -308,7 +311,7 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 	})();
 
 	return {
-		subscribe() {
+		subscribe(project) {
 			let sub: PiTurnSubscriber | undefined;
 			const stream = new ReadableStream<Uint8Array>({
 				start(controller) {
@@ -318,7 +321,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 						push(event) {
 							if (closed) return;
 							try {
-								controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+								const payload = project ? project(event) : event;
+								if (payload !== undefined) controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
 							} catch {
 								/* reader cancelled — stop emitting, keep running */
 								closed = true;
@@ -368,8 +372,8 @@ export function runPiTurn(spec: PiTurnSpec): PiTurnHandle {
 /** The subscriber-shaped SSE response — the POST /api/chat response and
  * GET /api/chats/[id]/stream are BOTH this: same headers, same wire
  * dialect, one protocol for the client to consume. */
-export function piTurnResponse(handle: PiTurnHandle): Response {
-	return new Response(handle.subscribe(), {
+export function piTurnResponse(handle: PiTurnHandle, project?: TurnEventProjection): Response {
+	return new Response(handle.subscribe(project), {
 		headers: {
 			"Content-Type": "text/event-stream",
 			"Cache-Control": "no-cache, no-transform",

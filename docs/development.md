@@ -34,13 +34,40 @@ npm start              # serve the production build with Next
 
 ### Other devices on your network
 
-`npm run dev`, `npm start`, and `desktop:dev` listen on `localhost` only. Browser-only mode has **no login**: anyone who can reach the port can read every chat and setting, change saved keys, and start agent turns. To open it from another device on a network you trust, pass a later host flag:
+`npm run dev`, `npm start`, and `desktop:dev` bind to IPv4 loopback (`127.0.0.1`) by default. By default, browser-only mode has **no login**: anyone who can reach the port can read every chat and setting, change saved keys, and start agent turns. To open it from another device on a network you trust, pass a later host flag:
 
 ```sh
 npm run dev -- -H 0.0.0.0     # then browse to http://<this machine's IP>:3000
 ```
 
 The API accepts `localhost` and IP addresses as the host name. To use any other name (`mymac.local`, a reverse-proxy domain), list it in `LH_ALLOWED_HOSTS`. Browser writes must come from the same origin as the page.
+
+### Private access over Tailscale
+
+Run the production web server from source on the Mac. Keep its listener on `127.0.0.1` and expose it only through private HTTPS Tailscale Serve. Allowlisted users share the study data and model usage of one LearnHarness profile through the iOS API. The local browser keeps full access. Packaged Electron uses its own per-launch API credential and is outside this setup.
+
+1. Create a local JSON file outside the checkout, readable by the server user, with an array of exact Tailscale login names, for example `["owner@example.com"]`.
+2. Build and start the web server. Substitute your own allowlist path and the Mac's tailnet DNS name.
+
+   ```sh
+   npm run build
+   LH_TAILSCALE_ACCESS=1 \
+   LH_TAILSCALE_ALLOWLIST=/absolute/path/to/tailnet-logins.json \
+   LH_ALLOWED_HOSTS=my-mac.my-tailnet.ts.net \
+   npm start -- --port 3000
+   ```
+
+3. On the Mac, configure Serve after signing in to Tailscale.
+
+   ```sh
+   tailscale serve --bg --https=443 http://127.0.0.1:3000
+   ```
+
+   Replace `3000` with the LearnHarness port; the general form is `tailscale serve --bg --https=443 http://127.0.0.1:<port>`. Use the `https://…ts.net` URL shown by Serve on the iPhone. On the Mac, `http://127.0.0.1:3000` continues to work directly.
+
+Serve strips caller-supplied identity headers, injects the authenticated login, and supplies the original HTTPS protocol and client IP. The backend trusts those unsigned forwarding headers because Serve must be its sole remote ingress. Any process on the Mac that can reach the loopback port has local browser privileges and can supply those headers itself. Keep Funnel and alternate ingress disabled. Keep the Next.js dev server off Serve, including its development upgrade endpoints. Use the tailnet's access policy to limit who can reach Serve. An unreadable or invalid allowlist refuses remote access. File edits apply on the next request. [Tailscale Serve documentation](https://tailscale.com/docs/features/tailscale-serve)
+
+The gate activates only with `LH_TAILSCALE_ACCESS=1`. If `LH_TAILSCALE_ALLOWLIST` is configured while the gate is off, the server warns at startup. Keep Serve disabled until the flag is set and a denied tailnet identity has been verified. The only remote routes are the pairs in the [iOS API v1 contract](ios-api-v1.md).
 
 ## Configuration
 

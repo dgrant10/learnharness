@@ -1,8 +1,18 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import { iosChat, iosScopedResponse, studyGoalsService } from "@/src/server";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
-	const { id } = await params;
+	return iosScopedResponse(req, async (remote) => {
+		const { id } = await params;
+		if (!remote) return localChat(req, id);
+		const chat = studyGoalsService().isBlockChat(id) ? getChat(id) : null;
+		return chat ? Response.json(iosChat(chat, isTurnRunning(id), turnFailure(id) !== undefined))
+			: Response.json({ error: "Not found" }, { status: 404 });
+	});
+}
+
+async function localChat(req: Request, id: string) {
 	if (new URL(req.url).searchParams.get("view") === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
 		const chat = getChat(id);

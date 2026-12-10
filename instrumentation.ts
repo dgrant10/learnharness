@@ -2,6 +2,8 @@
  * must not prevent access to existing learning data or teaching/practice. */
 export async function register() {
 	if (process.env.NEXT_RUNTIME === "nodejs") {
+		const { warnIfTailscaleAccessDisabled } = await import("./src/server/tailscale-access.ts");
+		warnIfTailscaleAccessDisabled();
 		if (process.env.NEXT_PHASE !== "phase-production-build") {
 			const { lockDataDirectory } = await import("./src/store/data-directory-lock.ts");
 			const { PATHS } = await import("./config.ts");

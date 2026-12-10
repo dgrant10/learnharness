@@ -1,5 +1,5 @@
-import { handleChatRequest } from "@/src/server";
+import { handleChatRequest, iosScopedResponse } from "@/src/server";
 
 export async function POST(req: Request) {
-	return handleChatRequest(req);
+	return iosScopedResponse(req, () => handleChatRequest(req));
 }

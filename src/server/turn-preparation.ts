@@ -27,7 +27,7 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 	const waiting = new Set<() => void>();
 
 	const outer: PiTurnHandle = {
-		subscribe() {
+		subscribe(project) {
 			let cancelled = false;
 			let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 			let resolveReady!: (reader: ReadableStreamDefaultReader<Uint8Array> | null) => void;
@@ -42,7 +42,7 @@ export function claimPreparingTurn(chatId: string): TurnPreparation | null {
 				try {
 					// A handed-off handle always supplies its own replay, even if
 					// finish ran meanwhile. Preparation itself has no event log.
-					reader = (real ? real.subscribe() : settledTurnResponse(chatId).body!).getReader();
+					reader = (real ? real.subscribe(project) : settledTurnResponse(chatId, project).body!).getReader();
 					resolveReady(reader);
 				} catch (error) {
 					rejectReady(error);

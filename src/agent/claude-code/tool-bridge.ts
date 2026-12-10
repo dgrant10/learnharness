@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { captureProviderErrorLogger } from "../provider-error-log.ts";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -161,6 +162,7 @@ function isAuthorized(header: string | undefined, expected: Buffer): boolean {
 
 function createHttpServer(transport: StreamableHTTPServerTransport, authorization: string): http.Server {
 	const expected = Buffer.from(authorization);
+	const logError = captureProviderErrorLogger();
 
 	return http.createServer((req, res) => {
 		if (!isAuthorized(req.headers.authorization, expected)) {
@@ -169,7 +171,7 @@ function createHttpServer(transport: StreamableHTTPServerTransport, authorizatio
 		}
 
 		transport.handleRequest(req, res).catch((error: unknown) => {
-			console.error("claude-code tool bridge request failed", error);
+			logError("claude-code tool bridge request failed", error);
 
 			if (!res.headersSent) res.writeHead(500);
 			res.end();

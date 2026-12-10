@@ -23,6 +23,13 @@ export function activityTitle(goal: Pick<StudyGoal, "title">, skill: Pick<StudyS
 	return `${type === "teach" ? "Learn" : "Practice"}: ${skill.name} (${goal.title})`;
 }
 
+/** Drops the source quotes, names and locators that a locally launched opening
+ *  prompt carries, from its heading up to the closing time line. Without that
+ *  line (an edited message), everything after the heading goes. */
+export function withoutSourceReferences(text: string): string {
+	return text.replace(/\nFrom my course material:\n- "(?:[\s\S]*(?=\nI have about \d+ minutes\.)|[\s\S]*)/, "");
+}
+
 export function activityOpeningText(
 	goal: Pick<StudyGoal, "title" | "course" | "deadline" | "format">,
 	skill: Pick<StudySkill, "name" | "description" | "weight" | "partLabels" | "evidence" | "itemType">,
@@ -30,6 +37,7 @@ export function activityOpeningText(
 	minutes: number,
 	sources: ReadonlyArray<Pick<StudySource, "id" | "name" | "excluded">>,
 	recheck = false,
+	omitSourceReferences = false,
 ): string {
 	const exam = goal.course ? `${goal.title} (${goal.course})` : goal.title;
 	const when = goal.deadline ? ` on ${goal.deadline.date}${goal.deadline.time ? ` at ${goal.deadline.time}` : ""}` : "";
@@ -54,7 +62,7 @@ export function activityOpeningText(
 	}
 	if (recheck) lines.push("Start with one fresh question for a short re-check.");
 	if (skill.description) lines.push(skill.description);
-	const quotes = skill.evidence.flatMap((e) => {
+	const quotes = omitSourceReferences ? [] : skill.evidence.flatMap((e) => {
 		const source = sources.find((s) => s.id === e.sourceId && isEligibleStudySource(s));
 		return source ? [`- "${e.quote}" (${source.name}${e.locator ? `, ${e.locator}` : ""})`] : [];
 	}).slice(0, 2);

@@ -7,6 +7,7 @@
  * plumbing (argv, stdin, stdout lines, stderr, exit, kill) runs end to end.
  */
 import assert from "node:assert/strict";
+import { withRestrictedProviderLogs } from "../src/agent/provider-error-log.ts";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -1674,7 +1675,7 @@ test("a mismatched MCP identity cannot admit a streamed call", async (t) => {
 	await assertCleanedUp(getOnlyCall(calls));
 });
 
-for (const change of ["model", "effort", "system prompt", "tool schema", "tool description", "history", "authentication environment", "routing environment"] as const) {
+for (const change of ["model", "effort", "system prompt", "tool schema", "tool description", "history", "authentication environment", "routing environment", "provider log policy"] as const) {
 	test(`a changed ${change} prevents reuse of a held process`, async (t) => {
 		const read: ToolUse = { id: `toolu_reuse_${change}`, name: "read", arguments: { path: "a" } };
 		const waiting = createFakeRun(t, [...toToolUseMessage([read]), callTool(read), REPLY]);
@@ -1697,7 +1698,8 @@ for (const change of ["model", "effort", "system prompt", "tool schema", "tool d
 			}],
 		});
 		const model = change === "model" ? CLAUDE_CODE_MODELS[1]! : getModel();
-		const events = await collectEvents(stream(model, context, { sessionId: SESSION_ID, ...(change === "effort" ? { reasoning: "high" as const } : {}) }));
+		const resume = () => collectEvents(stream(model, context, { sessionId: SESSION_ID, ...(change === "effort" ? { reasoning: "high" as const } : {}) }));
+		const events = await (change === "provider log policy" ? withRestrictedProviderLogs(resume) : resume());
 		assert.equal(getLastEvent(events).type, "done");
 		const freshCall = getOnlyCall(fresh.calls);
 		assert.equal(freshCall.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, "1");

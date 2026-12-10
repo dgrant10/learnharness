@@ -31,7 +31,7 @@ for (const streaming of [true, false]) describe(streaming ? "streaming currency"
 		});
 	}
 	it("does not let a trailing currency dollar capture the following formula", () => {
-		const source = String.raw`For a $2\times2$ matrix, use $x^2$.`;
+		const source = String.raw`Pay 5$ now, then use $x^2$.`;
 		const document = documentFor(<MessageResponse streaming={streaming}>{source}</MessageResponse>);
 		assert.deepEqual(annotations(document), ["x^2"]);
 		assert.deepEqual(readContentSpans(source).flatMap(span => span.kind === "math" ? [span.body] : []), ["x^2"]);

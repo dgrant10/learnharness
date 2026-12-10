@@ -1,8 +1,19 @@
 import { createMathPlugin } from "@streamdown/math";
+import { mathFromMarkdown } from "mdast-util-math";
+import { currencyAwareMath } from "@/src/core";
 import type { Element, Root } from "hast";
 import type { Plugin, Transformer } from "unified";
 
-const math = createMathPlugin({ singleDollarTextMath: true });
+const math = createMathPlugin();
+
+const remarkCurrencyAwareMath: Plugin = function () {
+	const data = this.data() as {
+		micromarkExtensions?: ReturnType<typeof currencyAwareMath>[];
+		fromMarkdownExtensions?: ReturnType<typeof mathFromMarkdown>[];
+	};
+	(data.micromarkExtensions ??= []).push(currencyAwareMath());
+	(data.fromMarkdownExtensions ??= []).push(mathFromMarkdown());
+};
 type KatexOptions = { output?: "html"; errorColor?: string };
 type File = Parameters<Transformer<Root>>[1];
 type RenderKatex = (this: ThisParameterType<Plugin>, options: KatexOptions) => (tree: Root, file: File) => void;
@@ -48,4 +59,4 @@ const htmlWithSource: Plugin<[], Root> = function () {
 	};
 };
 
-export const transcriptMath = { ...math, rehypePlugin: htmlWithSource };
+export const transcriptMath = { ...math, remarkPlugin: remarkCurrencyAwareMath, rehypePlugin: htmlWithSource };

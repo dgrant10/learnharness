@@ -12,14 +12,18 @@
  * Crash safety: a launch writes its activity (status "launching") BEFORE
  * creating the chat, then records the chat id. Relaunching the same block
  * resumes: an open activity returns its chat; a launching one creates the
- * chat it never got. A crash between chat creation and the second write can
- * leave one orphan empty chat; it is never double-counted.
+ * chat it never got. A crash between chat creation and the second write
+ * leaves one empty chat with no recorded id; on startup, on every Today read
+ * and before each launch, that chat is adopted (same title and kind, created
+ * at or after launchedAt, empty, unlinked), so no second chat is created.
+ * Deletes of linked chats are journaled (store/delete-journal.ts) and
+ * finished on the next start (server/chats.ts recoverPendingChatDeletions).
  */
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Usage } from "@earendil-works/pi-ai";
-import type { ChatKind, ChatRecord, ChatSettings } from "../core/contracts/chat.ts";
+import type { ChatKind, ChatRecord, ChatSettings, ChatSummary } from "../core/contracts/chat.ts";
 import { iosErrorResponse } from "./ios-api.ts";
 import { nativeInputCause, type LhMessage } from "../core/native-messages.ts";
 import {
@@ -60,8 +64,10 @@ import {
 	type StudySourceKind,
 	type TodayQueue,
 } from "../core/study-goals/index.ts";
+import { FAILURE_MESSAGES, FAILURE_STATUS, classifyFailure } from "../core/failure-messages.ts";
 import type { PiEngine } from "../agent/models.ts";
 import { proposeExamScope, type ProposerSource } from "../agent/subagents/goal-proposer.ts";
+import { takeRecoveryNotices } from "../store/delete-journal.ts";
 import { studyGoalsStore, type StudyGoalsStore } from "../store/study-goals.ts";
 import { completeRehearsalAnswers, generateRehearsal, gradeRehearsal, rehearsalView, type StoredRehearsal } from "./study-rehearsal.ts";
 import { serverNow } from "./clock.ts";
@@ -95,15 +101,34 @@ export interface StudyGoalsDeps {
 	chats: {
 		getChat(id: string): Pick<ChatRecord, "id" | "messages" | "kind"> | null;
 		createChat(title: string, kind?: "practice"): Pick<ChatRecord, "id" | "title">;
+		/** Used only to adopt the empty chat a crashed launch created. */
+		listChats(): Pick<ChatSummary, "id" | "title" | "createdAt" | "kind" | "messageCount">[];
 		/** Stamp the new chat's model settings (the strong-slot birth stamp). */
 		stampSettings(chatId: string): void;
 	};
 	/** The goalProposer engine (cheap slot), or a refusal. Read fresh per run. */
 	proposerEngine(): Promise<PiEngine | { refused: StudyGoalsError }>;
+	/** One-time notices for the learner (e.g. an interrupted delete finished at startup). Each call clears them. */
+	takeNotices?(): string[];
 	convertPdf(bytes: Uint8Array): Promise<PdfResult>;
 	/** Resolve a learner path through the file-access policy, or throw. */
 	resolveLearnerPath(p: string): string;
 	onUsage?(usage: Usage, model: string): void;
+	/** How long the proposer may run before it is aborted (default 60 s). */
+	proposerTimeoutMs?: number;
+}
+
+/** The proposer is a cheap-slot call; a stalled provider must not hold the request open. */
+export const PROPOSER_TIMEOUT_MS = 60_000;
+
+/** Shown on Today while a practice session's progress could not be saved; cleared when a read retries it. */
+export const EVIDENCE_CAPTURE_WARNING = "Couldn't save progress from a practice session. It will be retried the next time Today loads.";
+
+/** A classified provider failure (timeout, rate limit, network, auth) as a short, detail-free StudyGoalsError. Anything else passes through. */
+export function asLearnerFailure(err: unknown): unknown {
+	if (err instanceof StudyGoalsError || (err instanceof Error && err.name === "AbortError")) return err;
+	const kind = classifyFailure(err);
+	return kind ? new StudyGoalsError(FAILURE_MESSAGES[kind], FAILURE_STATUS[kind], `provider_${kind.replace("-", "_")}`) : err;
 }
 
 export interface IntakeFile {
@@ -125,6 +150,10 @@ export interface TodayView {
 	progress: GoalProgress[];
 	settings: StudySettings;
 	sources: StudySource[];
+	/** Short notices for the learner, e.g. a failed evidence capture awaiting retry. */
+	warnings: string[];
+	/** One-time notices; shown once, then gone. */
+	notices: string[];
 	rehearsals: Record<string, { available: boolean; inProgress: boolean; score?: number }>;
 }
 
@@ -225,6 +254,8 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		return rows;
 	}
 
+	/** Chats whose evidence could not be saved on the last attempt; each Today read retries them. */
+	const captureFailures = new Set<string>();
 	const rehearsalStarts = new Map<string, Promise<StoredRehearsal>>();
 	const rehearsalSubmits = new Map<string, Promise<StoredRehearsal>>();
 	const getEngine = async () => {
@@ -268,7 +299,42 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		})),
 	});
 
+	/** A launch writes its activity ("launching", no chatId) before it creates the chat. If the process
+	 *  died in between the chat's id was never recorded; adopt the empty chat it created (same title and
+	 *  kind, created at or after launchedAt, not linked to anything else). Idempotent; one list read
+	 *  only while such an activity exists. */
+	function adoptOrphanChats(): void {
+		const pending = store.read().activities.filter((a) => a.status === "launching" && !a.chatId);
+		if (!pending.length) return;
+		const record = store.read();
+		const linked = new Set([...record.activities.map((a) => a.chatId), ...record.historical.map((h) => h.chatId)]);
+		const chats = deps.chats.listChats();
+		const adopted = new Map<string, string>();
+		for (const activity of pending) {
+			const goal = record.goals.find((g) => g.id === activity.goalId);
+			const skill = goal?.skills.find((s) => s.id === activity.skillId);
+			if (!goal || !skill) continue;
+			const title = activityTitle(goal, skill, activity.type);
+			const kind: ChatKind = activity.type === "practice" ? "practice" : "teach";
+			const match = chats
+				.filter((c) => c.title === title && c.kind === kind && c.messageCount === 0 && !linked.has(c.id) && c.createdAt >= activity.launchedAt)
+				.sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+			if (!match) continue;
+			linked.add(match.id);
+			adopted.set(activity.id, match.id);
+		}
+		if (!adopted.size) return;
+		store.update((r) => {
+			r.activities = r.activities.map((a) => (adopted.has(a.id) && !a.chatId ? { ...a, chatId: adopted.get(a.id)!, status: "open" as const } : a));
+		});
+		for (const chatId of adopted.values()) {
+			try { deps.chats.stampSettings(chatId); } catch { /* the birth stamp is best effort on adoption */ }
+		}
+	}
+
 	const service = {
+		adoptOrphanChats,
+
 		async importFiles(files: readonly IntakeFile[], now = serverNow()): Promise<IntakeResult> {
 			const sources: StudySource[] = [];
 			const refused: IntakeResult["refused"] = [];
@@ -461,7 +527,18 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const engine = await deps.proposerEngine();
 			if ("refused" in engine) throw engine.refused;
 			const inputs: ProposerSource[] = known.map((s) => ({ id: s.id, name: s.name, text: store.readSourceText(s.id) ?? "" }));
-			const { raw, model } = await proposeExamScope({ engine, sources: inputs, signal, onUsage: deps.onUsage });
+			const deadline = new AbortController();
+			const timer = setTimeout(() => deadline.abort(), deps.proposerTimeoutMs ?? PROPOSER_TIMEOUT_MS);
+			let result: Awaited<ReturnType<typeof proposeExamScope>>;
+			try {
+				result = await proposeExamScope({ engine, sources: inputs, signal: signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal, onUsage: deps.onUsage });
+			} catch (err) {
+				if (deadline.signal.aborted && !signal?.aborted) throw new StudyGoalsError(FAILURE_MESSAGES.timeout, FAILURE_STATUS.timeout, "provider_timeout");
+				throw asLearnerFailure(err);
+			} finally {
+				clearTimeout(timer);
+			}
+			const { raw, model } = result;
 			if (!eligibleIds(store.read(), ids)) {
 				throw new StudyGoalsError("Source selection changed. Propose the exam plan again.", 409);
 			}
@@ -573,6 +650,12 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			return store.linkedChatIds().has(chatId);
 		},
 
+		/** True only for a chat launched by a study block: the remote chat scope.
+		 *  Historical mappings stay local. */
+		isBlockChat(chatId: string): boolean {
+			return store.read().activities.some((a) => a.chatId === chatId);
+		},
+
 		/** Idempotent: records evidence from one chat's practice attempts. Unlinked chats return early without disk reads. */
 		reconcileChat(chatId: string): StudyEvidence[] {
 			if (!store.linkedChatIds().has(chatId)) return [];
@@ -592,13 +675,31 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					});
 				}
 			}
-			return store.appendEvidence(evidence);
+			const added = store.appendEvidence(evidence);
+			captureFailures.delete(chatId);
+			return added;
+		},
+
+		/** A settle-time capture failed: show the Today warning until a read saves it. */
+		noteCaptureFailure(chatId: string): void {
+			captureFailures.add(chatId);
 		},
 
 		reconcileAll(): StudyEvidence[] {
+			adoptOrphanChats();
 			const record = store.read();
 			const ids = new Set([...record.activities.map((a) => a.chatId).filter((id): id is string => !!id), ...record.historical.map((h) => h.chatId)]);
-			return [...ids].flatMap((id) => service.reconcileChat(id));
+			// One chat's failure must not hide the rest or fail the Today read: it is
+			// remembered (a warning) and retried on the next read.
+			return [...ids].flatMap((id) => {
+				try {
+					return service.reconcileChat(id);
+				} catch (err) {
+					captureFailures.add(id);
+					console.error(`[study-goals] evidence capture failed for ${id}:`, err);
+					return [];
+				}
+			});
 		},
 
 		today(now: number, tz: string): TodayView {
@@ -617,6 +718,8 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				progress: record.goals.map((g) => goalProgress(record, evidence, g, now)),
 				settings: record.settings,
 				sources: record.sources,
+				warnings: captureFailures.size ? [EVIDENCE_CAPTURE_WARNING] : [],
+				notices: deps.takeNotices?.() ?? [],
 			};
 		},
 
@@ -646,6 +749,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		 *  any skill may be launched; only learner work charges the budget. */
 		launch(input: { goalId: string; skillId: string; type?: ActivityType; omitSourceReferences?: boolean }, now: number, tz: string, omit?: Pick<StudyActivity, "goalId" | "skillId">): LaunchResult {
 			requireTz(tz);
+			adoptOrphanChats();
 			const record = store.read();
 			const goal = record.goals.find((g) => g.id === input.goalId);
 			const skill = goal?.skills.find((s) => s.id === input.skillId);
@@ -675,7 +779,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const queued = scheduled?.id === id ? scheduled : undefined;
 			const minutes = existing?.minutes ?? queued?.minutes ?? (recheck ? record.settings.minBlockMinutes : record.settings.blockMinutes);
 			const activity: StudyActivity = existing
-				? { ...existing, status: "launching" }
+				? { ...existing, status: "launching", launchedAt: new Date(now).toISOString() }
 				: { id, goalId: goal.id, skillId: skill.id, type, status: "launching", charged: false, ...(recheck ? { recheck } : {}), minutes, localDate, tz, launchedAt: new Date(now).toISOString() };
 			delete activity.chatId;
 			store.update((r) => {
@@ -714,6 +818,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			return service.reconcileChat(chatId);
 		},
 	};
+	try { adoptOrphanChats(); } catch (err) { console.error("[study-goals] could not adopt a launched chat at startup:", err); }
 	return service;
 }
 
@@ -731,6 +836,7 @@ export function studyGoalsService(): StudyGoalsService {
 		chats: {
 			getChat: (id) => stores.chatStore.getChat(id),
 			createChat: (title, kind) => stores.chatStore.createChat(title, kind),
+			listChats: () => stores.chatStore.listChats(),
 			stampSettings: (chatId) => {
 				// Same birth stamp as POST /api/chats: the strong slot, verbatim.
 				const strong = stores.settingsStore.readSettings()?.models?.strong;
@@ -760,12 +866,13 @@ export function studyGoalsService(): StudyGoalsService {
 			return { kind: "converted", text: pdfMarkdown.joinPages(pdf.pages) };
 		},
 		resolveLearnerPath: (p) => resolveSourcePath(p),
+		takeNotices: () => takeRecoveryNotices(),
 	});
 	return production;
 }
 
 /** The two chat-lifecycle hooks, over an injectable service (test seam). */
-export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLinked" | "reconcileChat">, log: (...args: unknown[]) => void = console.error) {
+export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLinked" | "reconcileChat"> & Partial<Pick<StudyGoalsService, "noteCaptureFailure">>, log: (...args: unknown[]) => void = console.error) {
 	const loggedFailures = new Set<string>();
 	return {
 		/** Post-settle: never throws, never touches routing or prompts. Unlinked
@@ -775,7 +882,12 @@ export function createEvidenceHooks(service: () => Pick<StudyGoalsService, "isLi
 			try {
 				const s = service();
 				if (!s.isLinked(chatId)) return;
-				s.reconcileChat(chatId);
+				try {
+					s.reconcileChat(chatId);
+				} catch (err) {
+					s.noteCaptureFailure?.(chatId);
+					throw err;
+				}
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);
 				if (loggedFailures.has(message)) return;
@@ -803,6 +915,16 @@ const productionHooks = createEvidenceHooks(studyGoalsService);
 export const studyGoalsAfterSettle = productionHooks.afterSettle;
 export const studyGoalsCaptureBeforeDelete = productionHooks.beforeDelete;
 
+/** True when a chat belongs to a study block or historical mapping. Never throws. */
+export function studyGoalsIsLinked(chatId: string): boolean {
+	try { return studyGoalsService().isLinked(chatId); } catch { return false; }
+}
+
+/** Startup recovery: adopt the empty chat of a launch that crashed before recording it. */
+export function recoverStudyGoalsLaunches(): void {
+	try { studyGoalsService().adoptOrphanChats(); } catch (err) { console.error("[study-goals] launch recovery failed:", err); }
+}
+
 /** Maps service errors to HTTP; unknown errors become a logged 500. */
 export function studyGoalsErrorResponse(err: unknown, remote = false): Response {
 	if (remote) {
@@ -817,6 +939,11 @@ export function studyGoalsErrorResponse(err: unknown, remote = false): Response 
 	}
 	if (err instanceof Error && err.name === "StudyGoalsVersionError") return Response.json({ error: err.message }, { status: 409 });
 	if (err instanceof Error && err.name === "AbortError") return Response.json({ error: "Cancelled" }, { status: 499 });
+	const kind = classifyFailure(err);
+	if (kind) {
+		console.error(`[study-goals] request failed (${kind}):`, err);
+		return Response.json({ error: FAILURE_MESSAGES[kind], code: `provider_${kind.replace("-", "_")}` }, { status: FAILURE_STATUS[kind] });
+	}
 	console.error("[study-goals] request failed:", err);
 	return Response.json({ error: err instanceof Error ? err.message : "Study goals request failed" }, { status: 500 });
 }

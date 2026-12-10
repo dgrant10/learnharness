@@ -23,6 +23,13 @@ export function activityTitle(goal: Pick<StudyGoal, "title">, skill: Pick<StudyS
 	return `${type === "teach" ? "Learn" : "Practice"}: ${skill.name} (${goal.title})`;
 }
 
+/** Drops the source quotes, names and locators that a locally launched opening
+ *  prompt carries, from its heading up to the closing time line. Without that
+ *  line (an edited message), everything after the heading goes. */
+export function withoutSourceReferences(text: string): string {
+	return text.replace(/\nFrom my course material:\n- "(?:[\s\S]*(?=\nI have about \d+ minutes\.)|[\s\S]*)/, "");
+}
+
 export function activityOpeningText(
 	goal: Pick<StudyGoal, "title" | "course" | "deadline" | "format">,
 	skill: Pick<StudySkill, "name" | "description" | "weight" | "partLabels" | "evidence" | "itemType">,

@@ -1,12 +1,12 @@
 import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver } from "@/src/server";
 import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
-import { iosChat, iosScopedResponse } from "@/src/server";
+import { iosChat, iosScopedResponse, studyGoalsService } from "@/src/server";
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	return iosScopedResponse(req, async (remote) => {
 		const { id } = await params;
 		if (!remote) return localChat(req, id);
-		const chat = getChat(id);
+		const chat = studyGoalsService().isBlockChat(id) ? getChat(id) : null;
 		return chat ? Response.json(iosChat(chat, isTurnRunning(id), turnFailure(id) !== undefined))
 			: Response.json({ error: "Not found" }, { status: 404 });
 	});

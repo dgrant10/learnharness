@@ -251,7 +251,7 @@ describe("practice display surfaces", () => {
 	});
 
 	it("renders over-escaped unit control spaces in quiz cards without KaTeX line breaks", () => {
-		const unitQuestion = String.raw`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$1\\ \\text{mm}^2$）的导线，电阻 $R$ 是多少？`;
+		const unitQuestion = String.raw`某材料电导率 $\\sigma = 10^{6}\\ \\text{S/m}$（课件 p. 91 第一题的数值）。用它做一根长 $l = 2\\ \\text{m}$、横截面积 $A = 10^{-6}\\ \\text{m}^2$（$$1\\ \\text{mm}^2$$）的导线，电阻 $R$ 是多少？`;
 		const expectedAnnotations = [
 			String.raw`\sigma = 10^{6}\ \text{S/m}`,
 			String.raw`l = 2\ \text{m}`,

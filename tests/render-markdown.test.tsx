@@ -312,10 +312,10 @@ describe("escaped dollars inside math — transform units", () => {
 	});
 
 	it("clean spans stay byte-identical; only the escape-bearing span changes", () => {
-		const md = "$a$ costs $5\\$10$ and $b$";
+		const md = "$a$ costs $p=5\\$10$ and $b$";
 		assert.equal(
 			transformMathDelimiters(md),
-			"$a$ costs $5\\text{\\textdollar}10$ and $b$",
+			"$a$ costs $p=5\\text{\\textdollar}10$ and $b$",
 		);
 	});
 });
@@ -331,7 +331,7 @@ describe("escaped dollars inside math — rendering", () => {
 	it("the session cascade case renders every later span cleanly", () => {
 		// The latex-testing session's Test 6: the early close used to error
 		// and could swallow the following text.
-		const html = render("Line A: $x = \\$5$.\n\nLine B: $y = 2$.\n\nWhat is $2 + 2$?");
+		const html = render("Line A: $x = \\$5$.\n\nLine B: $y = 2$.\n\nWhat is $$2 + 2$$?");
 		assert.equal((html.match(/class="katex"/g) ?? []).length, 3, "all three spans render");
 		assert.ok(!html.includes("katex-error"), "no KaTeX errors");
 		assert.ok(html.includes("Line B:"), "prose between spans survives");
@@ -499,11 +499,9 @@ describe("render — a gap written as underscores", () => {
 		assert.equal(html, mainLive(md));
 		assert.match(html, /One ___ and <strong[^>]*>bold<\/strong> text__<\/p>/);
 	});
-	it("limitation: currency before a gap is conservatively treated as possible unclosed math", () => {
+	it("keeps a gap blank after currency while streaming", () => {
 		const md = "It costs $5; fill ___ now";
-		const html = live(md);
-		assert.equal(html, mainLive(md));
-		assert.ok(html.includes(`<p>${md}__</p>`));
+		assert.ok(live(md).includes(`<p>${md}</p>`));
 	});
 	for (const suffix of [", please", "? Then answer."]) {
 		it(`limitation: punctuation opener in "Fill: ___${suffix}" keeps main's emphasis repair`, () => {

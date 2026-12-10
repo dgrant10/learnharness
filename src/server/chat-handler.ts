@@ -1,7 +1,8 @@
 import { IOS_TURN_ERROR, iosChatSubmission, iosErrorResponse } from "./ios-api.ts";
 import { isTailscaleRequest } from "./tailscale-access.ts";
 import type { Usage } from "@earendil-works/pi-ai";
-import { studyGoalsAfterSettle } from "./study-goals.ts";
+import { failureMessage } from "../core/failure-messages.ts";
+import { studyGoalsAfterSettle, studyGoalsService } from "./study-goals.ts";
 import {
 	createPracticeAgent,
 	createProberAgent,
@@ -107,7 +108,7 @@ function connectionBackgroundAllowed(provider: string): boolean {
 }
 
 function settlementErrorText(error: unknown): string {
-	return error instanceof TurnPersistenceError ? error.message : "An error occurred.";
+	return error instanceof TurnPersistenceError ? error.message : failureMessage(error) ?? "An error occurred.";
 }
 
 const jobRunner = createJobRunner({
@@ -215,6 +216,7 @@ export async function handleChatRequest(
 	if (isTailscaleRequest(req.headers)) {
 		const submission = iosChatSubmission(body);
 		if (!submission) return iosErrorResponse(400);
+		if (!studyGoalsService().isBlockChat(submission.chatId)) return iosErrorResponse(404);
 		return handleChatInput(submission.chatId, submission.input, buildAgent, sideContext, true);
 	}
 	const chatId = typeof body.chatId === "string" ? body.chatId : "";
@@ -867,7 +869,7 @@ export async function handleChatInput(
 				if (conversation.provider === "chatgpt") return chatGPTStreamError(String(error));
 				if (isSubscriptionProvider(conversation.provider)) return nativeSubscriptionError(conversation.provider, String(error));
 				logError(`[chat ${chatId}] turn error:`, error);
-				return "An error occurred.";
+				return failureMessage(error) ?? "An error occurred.";
 			},
 			onSettleError: remote ? () => IOS_TURN_ERROR : settlementErrorText,
 			onSettleFailure: (error, reportedErrorText) => {

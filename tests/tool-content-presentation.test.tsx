@@ -1,6 +1,7 @@
 import React from "react";
 (globalThis as { React?: typeof React }).React = React;
 import assert from "node:assert/strict";
+import { readContentSpans } from "../src/core/content-reader.ts";
 import { katexMatrixRows } from "./katex-html-fixture.ts";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -59,7 +60,7 @@ test("corpus document framing and final-display percentages recover without new 
 		assert.equal(repairMathForDisplay(recovered), recovered, fixture.chatId);
 		if (fixture.kind === "percent-at-display-end") {
 			assert.ok([...document.querySelectorAll(".katex-html")].some(node => node.textContent?.includes("%")), fixture.chatId);
-			assert.ok(!recovered.includes("\\\\%"), fixture.chatId);
+			assert.ok(readContentSpans(recovered).every(span => span.kind !== "math" || !span.body.includes("\\\\%")), fixture.chatId);
 		} else {
 			assert.match(recovered, /\n\$\$\n/);
 			assert.match(recovered, /\n\$\$$/);

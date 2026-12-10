@@ -22,11 +22,10 @@
  * Fonts the OS lacks fall back to another font; the check still runs on what
  * actually renders. Does not cover the Electron shell.
  */
+import { startOwnedNextSmoke } from "./lib/owned-smoke-lifetime.mjs";
+import { probeEnv } from "./smoke-demo-runtime.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
@@ -83,16 +82,9 @@ const NO_SPACE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/
 const strip = (s) => s.replace(/\s+/g, "");
 const consoleErrors = [];
 let server;
+let stopServer;
 let serverLogs = "";
 
-async function freePort() {
-	const listener = net.createServer();
-	listener.listen(0, "127.0.0.1");
-	await once(listener, "listening");
-	const port = listener.address().port;
-	await new Promise((resolve) => listener.close(resolve));
-	return port;
-}
 
 function seedData() {
 	const data = path.join(home, "data");
@@ -135,12 +127,13 @@ function seedData() {
 
 async function startServer(data) {
 	if (!fs.existsSync(path.join(root, ".next", "BUILD_ID"))) throw new Error("No production build: run `npm run build` first.");
-	const port = await freePort();
-	const env = { ...process.env, NODE_ENV: "production", LH_DATA_DIR: data, LH_AUTH_FILE: path.join(home, "auth.json"), LH_IGNORE_ENV_KEYS: "1", NEXT_TELEMETRY_DISABLED: "1" };
-	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+	const env = { ...probeEnv(process.env, home), LH_DATA_DIR: data, NEXT_TELEMETRY_DISABLED: "1" };
+	const owned = await startOwnedNextSmoke({ profile: home, cwd: root, env, mode: "start" });
+	server = owned.child;
+	stopServer = owned.stop;
 	server.stdout.on("data", (d) => (serverLogs += d));
 	server.stderr.on("data", (d) => (serverLogs += d));
-	const origin = `http://127.0.0.1:${port}`;
+	const { origin } = owned;
 	const deadline = Date.now() + 90_000;
 	for (;;) {
 		if (server.exitCode !== null) throw new Error(`Server exited: ${serverLogs}`);
@@ -150,15 +143,6 @@ async function startServer(data) {
 		if (Date.now() > deadline) throw new Error(`Server never answered: ${serverLogs}`);
 		await new Promise((r) => setTimeout(r, 500));
 	}
-}
-
-async function stopServer() {
-	if (!server || server.exitCode !== null) return;
-	const exited = once(server, "exit");
-	server.kill("SIGTERM");
-	const timer = setTimeout(() => server.kill("SIGKILL"), 5000);
-	await exited;
-	clearTimeout(timer);
 }
 
 /** Two frames + a beat: the ResizeObserver re-measure commits before paint. */
@@ -505,8 +489,8 @@ async function main() {
 		// 5. Font settings and completed loads cannot rely on sample widths.
 		await checkFontInvalidation(page, origin);
 	} finally {
-		await browser.close();
-		await stopServer();
+		try { await browser.close(); }
+		finally { await stopServer?.(); }
 		fs.writeFileSync(path.join(out, "results.json"), JSON.stringify({ failures, results, consoleErrors }, null, 2));
 		fs.rmSync(home, { recursive: true, force: true });
 	}
@@ -516,6 +500,6 @@ async function main() {
 
 main().catch(async (error) => {
 	console.error(error);
-	await stopServer();
+	await stopServer?.();
 	process.exitCode = 1;
 });

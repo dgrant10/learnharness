@@ -13,12 +13,12 @@
  * wrapper over the server barrel (the import law); tests drive the seams
  * (turn-runs + ui-stream) directly.
  */
-import { getChat, runningTurn, piTurnResponse, settledTurnResponse, iosScopedResponse, iosTurnProjector } from "@/src/server";
+import { getChat, runningTurn, piTurnResponse, settledTurnResponse, iosScopedResponse, iosTurnProjector, studyGoalsService } from "@/src/server";
 
 export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }): Promise<Response> {
 	return iosScopedResponse(req, async (remote) => {
 		const { id } = await ctx.params;
-		if (!getChat(id)) return Response.json({ error: "Unknown chat" }, { status: 404 });
+		if ((remote && !studyGoalsService().isBlockChat(id)) || !getChat(id)) return Response.json({ error: "Unknown chat" }, { status: 404 });
 		const handle = runningTurn(id);
 		const project = remote ? iosTurnProjector() : undefined;
 		return handle ? piTurnResponse(handle, project) : settledTurnResponse(id, project);

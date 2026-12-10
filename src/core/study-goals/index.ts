@@ -7,3 +7,5 @@ export * from "./proposal.ts";
 export * from "./launch.ts";
 export * from "./canvas-manifest.ts";
 export * from "./evidence.ts";
+export * from "./refresh.ts";
+export * from "./fingerprint.ts";

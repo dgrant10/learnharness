@@ -73,6 +73,7 @@ function service(engine: PiEngine | null, overrides: { createChat?: (title: stri
 		chats: {
 			getChat: (id) => stores.chatStore.getChat(id),
 			createChat: overrides.createChat ?? ((title, kind) => stores.chatStore.createChat(title, kind)),
+			listChats: () => stores.chatStore.listChats(),
 			stampSettings: () => {},
 		},
 		proposerEngine: async () => engine ?? { refused: new StudyGoalsError("no cheap model", 503, "models_not_configured") },
@@ -92,7 +93,7 @@ const asst = (content: unknown[], ts: number) => ({ id: `sg${++seq}`, role: "ass
 const ack = (id: string, name: string, ts: number) => ({ id: `sg${++seq}`, role: "toolResult", toolCallId: id, toolName: name, content: [{ type: "text", text: "ok" }], isError: false, timestamp: ts }) as unknown as LhMessage;
 function solvedProblem(problemId: string, ts: number, outcome = "solved"): LhMessage[] {
 	return [
-		asst([{ type: "toolCall", id: problemId, name: native.PRACTICE_PROBLEM_TOOL, arguments: { statement: "?", mode: "recall", modelSolution: "!" } }], ts),
+		asst([{ type: "toolCall", id: problemId, name: native.PRACTICE_PROBLEM_TOOL, arguments: { statement: `Problem ${problemId}`, mode: "recall", modelSolution: "!" } }], ts),
 		ack(problemId, native.PRACTICE_PROBLEM_TOOL, ts),
 		{ ...native.newThinkingMessage(problemId, "my answer"), timestamp: ts + 1000 },
 		asst([{ type: "toolCall", id: `c_${problemId}`, name: native.PRACTICE_CONCLUDE_TOOL, arguments: { outcome, verdict: "ok", rung: null, missClass: null, retest: false } }], ts + 2000),
@@ -270,7 +271,7 @@ describe("crash/resume", () => {
 		const dir = fs.mkdtempSync(path.join(ROOT, "v-"));
 		const store = createStudyGoalsStore(dir);
 		store.update((r) => { r.settings.dailyMinutes = 30; });
-		assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "goals.json"), "utf-8")).version, 1);
+		assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "goals.json"), "utf-8")).version, 2);
 		assert.deepEqual(fs.readdirSync(dir).filter((f) => f.includes(".tmp-")), [], "no temp files left");
 		fs.writeFileSync(path.join(dir, "goals.json"), JSON.stringify({ version: 99 }));
 		assert.throws(() => store.read(), /newer LearnHarness/);
@@ -339,7 +340,7 @@ describe("review fixes: hooks, deletion, time zones", () => {
 		const counted = { ...store, read: () => { reads++; return store.read(); } };
 		const svc = createStudyGoalsService({
 			store: counted,
-			chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), stampSettings: () => {} },
+			chats: { getChat: (id) => stores.chatStore.getChat(id), createChat: (t, k) => stores.chatStore.createChat(t, k), listChats: () => stores.chatStore.listChats(), stampSettings: () => {} },
 			proposerEngine: async () => ({ refused: new StudyGoalsError("none", 503) }),
 			convertPdf: async () => ({ kind: "unreadable" }),
 			resolveLearnerPath: (p) => p,

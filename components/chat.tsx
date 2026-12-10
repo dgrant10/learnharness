@@ -1778,7 +1778,7 @@ export function Chat({
 					) : (
 						<PhaseChip phase={phases.at(-1) ?? "probe"} />
 					)}
-					{studyGoalBlock && <StudyBlockNavigation chatId={chatId} />}
+					{studyGoalBlock && <StudyBlockNavigation chatId={chatId} turnRunning={busy} />}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
 

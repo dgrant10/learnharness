@@ -271,6 +271,11 @@ export interface SkillProgress {
 	attempts: number;
 	lastLocalDate: string | null;
 	lastCleanLocalDate?: string;
+	cleanSolves?: number;
+	/** Verified needs a clean solve on a later day than this. */
+	anchorLocalDate?: string;
+	/** The anchor is a miss. */
+	anchorMissed?: boolean;
 }
 
 export interface GoalProgress {

@@ -64,13 +64,17 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 		...rows.filter((e) => !e.historical && e.outcome !== "dismissed").map((row) => ({ localDate: row.localDate, recordedAt: row.recordedAt, row })),
 	].sort((a, b) => a.localDate.localeCompare(b.localDate) || a.recordedAt.localeCompare(b.recordedAt));
 	let anchor: string | null = null;
+	let anchorMissed = false;
 	const fresh = freshFingerprints(rows);
 	let sawV2 = false;
 	let verified = false;
 	let everVerified = false;
 	for (const event of events) {
 		if (!event.row) {
-			if (!verified) anchor = event.localDate;
+			if (!verified) {
+				anchor = event.localDate;
+				anchorMissed = false;
+			}
 			continue;
 		}
 		const e = event.row;
@@ -81,6 +85,7 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 		if (isMiss(e)) {
 			verified = false;
 			anchor = e.localDate;
+			anchorMissed = true;
 			continue;
 		}
 		if (!e.recheck && isCleanSolve(e) && e.localDate > anchor && (v2 ? fresh.has(e) : !priorV2)) {
@@ -91,5 +96,10 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 	const attempts = rows.filter((e) => e.outcome !== "dismissed").length;
 	const status: SkillStatus = verified ? "verified" : everVerified ? "reopened" : attempts > 0 || teachDates.length > 0 ? "learning" : "gap";
 	const lastClean = rows.findLast(isCleanSolve);
-	return { skillId, status, attempts, lastLocalDate: rows.at(-1)?.localDate ?? null, ...(lastClean ? { lastCleanLocalDate: lastClean.localDate } : {}) };
+	const cleanSolves = rows.filter(isCleanSolve).length;
+	return {
+		skillId, status, attempts, lastLocalDate: rows.at(-1)?.localDate ?? null,
+		...(lastClean ? { lastCleanLocalDate: lastClean.localDate, cleanSolves } : {}),
+		...(anchor ? { anchorLocalDate: anchor, anchorMissed } : {}),
+	};
 }

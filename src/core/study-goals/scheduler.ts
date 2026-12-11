@@ -44,9 +44,13 @@ export function teachDatesFor(record: StudyGoalsRecord, goalId: string, skillId:
 	return record.activities.filter((a) => a.goalId === goalId && a.skillId === skillId && a.type === "teach" && a.status === "open");
 }
 
+export function examMissesFor(record: StudyGoalsRecord, goalId: string, skillId: string) {
+	return record.examMisses?.[goalId]?.filter((miss) => miss.skillId === skillId) ?? [];
+}
+
 export function goalProgress(record: StudyGoalsRecord, evidence: readonly StudyEvidence[], goal: StudyGoal, now: number): GoalProgress {
 	const own = evidence.filter((e) => e.goalId === goal.id);
-	const skills = goal.skills.map((s) => skillProgress(s.id, own, teachDatesFor(record, goal.id, s.id)));
+	const skills = goal.skills.map((s) => skillProgress(s.id, own, teachDatesFor(record, goal.id, s.id), examMissesFor(record, goal.id, s.id)));
 	const verifiedIds = new Set(skills.filter((s) => s.status === "verified").map((s) => s.skillId));
 	const deadlineAt = deadlineEpoch(goal);
 	return {
@@ -96,8 +100,10 @@ export function buildToday(record: StudyGoalsRecord, evidence: readonly StudyEvi
 			const key = `${goal.id}:${skill.id}`;
 			if ((omit?.goalId === goal.id && omit.skillId === skill.id) || launchedToday.has(key) || snoozed.has(key)) continue;
 			const teachDates = teachDatesFor(record, goal.id, skill.id);
-			const progress = skillProgress(skill.id, own, teachDates);
-			const rehearsalMiss = record.rehearsalMisses?.[goal.id]?.includes(skill.id);
+			const examMisses = examMissesFor(record, goal.id, skill.id);
+			const progress = skillProgress(skill.id, own, teachDates, examMisses);
+			const rehearsalMiss = record.rehearsalMisses?.[goal.id]?.includes(skill.id)
+				|| (examMisses.length > 0 && progress.status !== "verified");
 			const recheck = progress.status === "verified";
 			const goalDate = logicalDate(now, goal.deadline?.tz ?? goal.tz ?? tz, settings.dayStartHour);
 			if (recheck && !rehearsalMiss && (!progress.lastCleanLocalDate || daysBetween(progress.lastCleanLocalDate, goalDate) < 2)) continue;

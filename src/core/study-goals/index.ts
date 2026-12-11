@@ -11,3 +11,4 @@ export * from "./refresh.ts";
 export * from "./fingerprint.ts";
 export * from "./readiness.ts";
 export * from "./guide.ts";
+export * from "./mastery.ts";

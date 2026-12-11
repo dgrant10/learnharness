@@ -7,7 +7,8 @@
  * goal from the confirm screen. Neither guesses missing data: an absent
  * date stays null (undated goal).
  */
-import type { ExamItemType, ExamPart, ExamProposal, GoalDeadline, ProposedSkill, SourceEvidence, StudySkill } from "./contracts.ts";
+import type { ExamItemType, ExamPart, ExamProposal, GoalDeadline, MasteryFormat, ProposedSkill, SourceEvidence, StudySkill } from "./contracts.ts";
+import { parseMasteryFormat } from "./mastery.ts";
 import { isLocalDate, isLocalTime, isValidTimeZone } from "./time.ts";
 
 const ITEM_TYPES: readonly ExamItemType[] = ["problem", "multiple-choice", "short-answer", "other"];
@@ -88,6 +89,7 @@ export function sanitizeProposal(raw: unknown, sourceIds: readonly string[]): Ex
 
 /** The confirm screen's body: the learner's confirmed or edited goal. */
 export interface GoalConfirmation {
+	mastery?: MasteryFormat;
 	proposalKey: string;
 	title: string;
 	course?: string;
@@ -123,8 +125,10 @@ export function parseConfirmation(raw: unknown, sourceIds: readonly string[]): G
 		.filter((s) => s && typeof s === "object" && text((s as Record<string, unknown>).name, 120))
 		.slice(0, MAX_SKILLS);
 	const course = text(r.course, 120);
+	const mastery = r.mastery === undefined ? undefined : parseMasteryFormat(r.mastery);
+	if (mastery && "error" in mastery) return mastery;
 	return {
-		proposalKey, title, ...(course ? { course } : {}), deadline, ...(zone ? { tz: zone } : {}), format: proposal.format,
+		proposalKey, title, ...(course ? { course } : {}), deadline, ...(zone ? { tz: zone } : {}), format: proposal.format, ...(mastery ? { mastery } : {}),
 		skills: proposal.skills.map((s, i) => {
 			const raw = rawSkills[i] as Record<string, unknown> | undefined;
 			const id = text(raw?.id, 60);

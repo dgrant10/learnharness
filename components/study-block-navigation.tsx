@@ -14,7 +14,7 @@ import { GrowthCue, READINESS_POLL_MS, ReadinessRing, useGrowthCue } from "@/com
 import { goalReadiness, type ActivityType, type GoalProgress, type GuideStep, type Readiness, type StudyGoal } from "@/src/core";
 
 interface ChatTopic { skillId: string; type: ActivityType; unlockLeft: number; readyToPractice: boolean }
-interface Reading { goal: StudyGoal; readiness: Readiness; topic: ChatTopic; next: GuideStep | null }
+interface Reading { goal: StudyGoal; readiness: Readiness; topic: ChatTopic; next: GuideStep | null; streak: number; masteryReady: boolean }
 
 const browserTz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -36,8 +36,8 @@ export function useStudyChat(chatId: string, enabled: boolean, turnRunning: bool
 		try {
 			const response = await fetch(`/api/study-goals/readiness?chatId=${encodeURIComponent(chatId)}&tz=${encodeURIComponent(browserTz())}`);
 			if (!response.ok) throw new Error(String(response.status));
-			const body = (await response.json()) as { goal: StudyGoal; progress: GoalProgress; dayStartHour: number; topic: ChatTopic; next: GuideStep | null } | null;
-			setReading(body ? { goal: body.goal, topic: body.topic, next: body.next, readiness: goalReadiness(body.goal, body.progress, Date.now(), browserTz(), body.dayStartHour) } : undefined);
+			const body = (await response.json()) as { goal: StudyGoal; progress: GoalProgress; dayStartHour: number; topic: ChatTopic; next: GuideStep | null; streak: number; masteryReady: boolean } | null;
+			setReading(body ? { goal: body.goal, topic: body.topic, next: body.next, streak: body.streak, masteryReady: body.masteryReady, readiness: goalReadiness(body.goal, body.progress, Date.now(), browserTz(), body.dayStartHour) } : undefined);
 			setStale(false);
 		} catch {
 			setStale(true);
@@ -82,7 +82,8 @@ const skillName = (reading: Reading, skillId: string) => reading.goal.skills.fin
 function NextButton({ study }: { study: StudyChat }) {
 	const { reading, busy, turnRunning, leave } = study;
 	if (!reading) return null;
-	const { topic, next } = reading;
+	const { topic, next, masteryReady } = reading;
+	if (masteryReady) return <Button size="sm" disabled={busy || turnRunning} onClick={() => void leave()} data-testid="study-next">🏆 Take Mastery Exam</Button>;
 	const teach = topic.type === "teach";
 	if (teach && !topic.readyToPractice) return null;
 	if (!teach && topic.unlockLeft > 0) return <Button size="sm" variant="outline" disabled data-testid="study-next-locked"><LockIcon className="size-3.5" /> Next topic</Button>;
@@ -107,6 +108,7 @@ export function StudyBlockNavigation({ study }: { study: StudyChat }) {
 						<span className="block">{Math.round(reading.readiness.readyPct)}% ready</span>
 						<span className="block text-muted-foreground">{Math.round(reading.readiness.inProgressPct)}% in progress</span>
 					</span>
+					{reading.streak > 0 && <span className="whitespace-nowrap text-xs" title={`${reading.streak}-day study streak`} data-testid="study-chat-streak">🔥 {reading.streak}<span className="hidden lg:inline">-day streak</span></span>}
 					<GrowthCue cue={cue} />
 					{stale && <span role="status" className="text-xs text-muted-foreground">Not updating</span>}
 				</div>
@@ -121,7 +123,7 @@ export function StudyBlockNavigation({ study }: { study: StudyChat }) {
 /** One line under the header: what is left before the next step, and the way past it. */
 export function StudyGuideBar({ study }: { study: StudyChat }) {
 	const { reading, busy, turnRunning, leave } = study;
-	if (!reading) return null;
+	if (!reading || reading.masteryReady) return null;
 	const { topic, next } = reading;
 	let message: string;
 	let anyway: { label: string; step: { skillId: string; type: ActivityType } } | undefined;

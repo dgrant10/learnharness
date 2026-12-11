@@ -5,6 +5,8 @@
  *   evidence.json     StudyEvidenceRecord, versioned, atomic replace,
  *                     append-only by attemptId (never deleted with chats)
  *   proposals/<key>.json  cached proposer runs
+ *   mastery/<goal>.json  every Mastery Exam sat for a goal, and questions already shown
+ *   exam-time.json    minutes spent in submitted exams (counts toward the streak)
  *   sources/<id>.md   converted source text, keyed by SHA-256 of bytes
  *
  * Single-process writer: mutations are synchronous read-modify-write, so
@@ -18,12 +20,13 @@ import { STUDY_GOALS_DIR, STUDY_REHEARSALS_SUBDIR } from "../../config.ts";
 import {
 	DEFAULT_STUDY_SETTINGS,
 	STUDY_GOALS_SCHEMA_VERSION,
+	type ExamTime,
 	type ProposalRecord,
 	type StudyEvidence,
 	type StudyEvidenceRecord,
 	type StudyGoalsRecord,
 } from "../core/study-goals/contracts.ts";
-import type { StoredRehearsal } from "../server/study-rehearsal.ts";
+import type { StoredMastery, StoredRehearsal } from "../server/study-rehearsal.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { prepareStoredWrite, readStoredFile } from "./stored-data.ts";
 
@@ -38,6 +41,11 @@ export interface StudyGoalsStore {
 	readRehearsal(goalId: string): StoredRehearsal | null;
 	writeRehearsal(rehearsal: StoredRehearsal): void;
 	read(): StudyGoalsRecord;
+	readMastery(goalId: string): StoredMastery | null;
+	writeMastery(mastery: StoredMastery): void;
+	readExamTime(): ExamTime[];
+	/** Adds the row unless its exam is already recorded. */
+	addExamTime(row: ExamTime): void;
 	/** Read-modify-write under one synchronous call; returns the saved record. */
 	update(mutate: (record: StudyGoalsRecord) => void): StudyGoalsRecord;
 	readEvidence(): StudyEvidence[];
@@ -82,6 +90,9 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 	const proposalsDir = path.join(/* turbopackIgnore: true */ dir, "proposals");
 	const rehearsalsDir = path.join(/* turbopackIgnore: true */ dir, STUDY_REHEARSALS_SUBDIR);
 	const sourcesDir = path.join(/* turbopackIgnore: true */ dir, "sources");
+	const masteryDir = path.join(/* turbopackIgnore: true */ dir, "mastery");
+	const examTimeFile = path.join(/* turbopackIgnore: true */ dir, "exam-time.json");
+	const readExamTime = (): ExamTime[] => (readJson(examTimeFile) as { exams?: ExamTime[] } | undefined)?.exams ?? [];
 	const write = (file: string, value: unknown) => {
 		fs.mkdirSync(path.dirname(file), { recursive: true });
 		const name = path.basename(file);
@@ -151,6 +162,19 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 			write(path.join(/* turbopackIgnore: true */ rehearsalsDir, `${rehearsal.goalId}.json`), rehearsal);
 		},
 		read,
+		readMastery(goalId) {
+			if (!SAFE_KEY.test(goalId)) return null;
+			return (readJson(path.join(/* turbopackIgnore: true */ masteryDir, `${goalId}.json`)) as StoredMastery | undefined) ?? null;
+		},
+		writeMastery(mastery) {
+			if (!SAFE_KEY.test(mastery.goalId)) throw new Error("Invalid mastery goal id");
+			write(path.join(/* turbopackIgnore: true */ masteryDir, `${mastery.goalId}.json`), mastery);
+		},
+		readExamTime,
+		addExamTime(row) {
+			const exams = readExamTime();
+			if (!exams.some((exam) => exam.id === row.id)) write(examTimeFile, { exams: [...exams, row] });
+		},
 		update(mutate) {
 			const record = read();
 			mutate(record);

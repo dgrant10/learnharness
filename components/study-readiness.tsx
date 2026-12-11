@@ -2,10 +2,11 @@
 
 /** Readiness ring, status line and "What you need to know" buckets for one exam. */
 import { useEffect, useState } from "react";
-import { DumbbellIcon, LockIcon } from "lucide-react";
-import { readinessGrowth, type Readiness, type ReadinessTopic, type TopicMedal } from "@/src/core";
+import { DumbbellIcon, InfoIcon, LockIcon } from "lucide-react";
+import { readinessGrowth, TYPICAL_STUDENT, typicalStudentPct, type Readiness, type ReadinessTopic, type TopicMedal } from "@/src/core";
 import { MEDALS } from "@/components/study-mastery";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 /** How often an open screen re-reads progress. */
@@ -32,9 +33,31 @@ function ReadinessStatus({ readiness: r }: { readiness: Readiness }) {
 	);
 }
 
-/** Solid green = known, lighter amber = in progress, tick = where today's pace should be. */
-export function ReadinessRing({ readiness: r, className }: { readiness: Readiness; className?: string }) {
-	const label = `${readinessSummary(r)}${r.expectedPct === null ? "" : ` · pace today ${Math.round(r.expectedPct)}%`}`;
+const typicalWords = "grey tick: typical student (estimate)";
+
+/** The (i) beside an estimate: what it is based on. */
+export function EstimateInfo({ basis }: { basis: string }) {
+	return (
+		<TooltipProvider>
+			<Tooltip>
+				<TooltipTrigger asChild>
+					<button type="button" className="ml-1 inline-flex align-middle text-muted-foreground hover:text-foreground" aria-label={`About this estimate: ${basis}`}>
+						<InfoIcon className="size-3" aria-hidden="true" />
+					</button>
+				</TooltipTrigger>
+				<TooltipContent className="max-w-64">{basis}</TooltipContent>
+			</Tooltip>
+		</TooltipProvider>
+	);
+}
+
+const PACE_BASIS = `An estimate, not measured data: a steady study pace to exam day, minus ${TYPICAL_STUDENT.cramDiscount} points because most students cram late, kept between ${TYPICAL_STUDENT.floorPct}% and ${TYPICAL_STUDENT.capPct}%.`;
+
+/** Solid green = known, lighter amber = in progress, white tick = where today's pace should be,
+ *  grey tick (`typical`) = the typical-student estimate. */
+export function ReadinessRing({ readiness: r, className, typical }: { readiness: Readiness; className?: string; typical?: boolean }) {
+	const estimate = typical ? typicalStudentPct(r.expectedPct) : null;
+	const label = `${readinessSummary(r)}${r.expectedPct === null ? "" : ` · pace today ${Math.round(r.expectedPct)}%`}${estimate === null ? "" : ` · ${typicalWords}`}`;
 	const arc = (length: number, offset: number) => ({ pathLength: 100, strokeDasharray: `${length} ${100 - length}`, strokeDashoffset: -offset });
 	return (
 		<div className={cn("relative shrink-0", className)} role="img" aria-label={label} title={label}>
@@ -44,6 +67,7 @@ export function ReadinessRing({ readiness: r, className }: { readiness: Readines
 					{r.readyPct > 0 && <circle cx="20" cy="20" r="17" stroke="var(--color-success)" {...arc(r.readyPct, 0)} />}
 					{r.inProgressPct > 0 && <circle cx="20" cy="20" r="17" stroke="var(--color-warning)" strokeOpacity="0.55" {...arc(r.inProgressPct, r.readyPct)} />}
 				</g>
+				{estimate !== null && <line x1="20" x2="20" y1="0" y2="6" stroke="var(--muted-foreground)" strokeOpacity="0.8" strokeWidth="1.5" transform={`rotate(${estimate * 3.6} 20 20)`} data-testid="typical-tick" />}
 				{r.expectedPct !== null && <line x1="20" x2="20" y1="0" y2="6" stroke="currentColor" strokeWidth="1.5" transform={`rotate(${r.expectedPct * 3.6} 20 20)`} />}
 			</svg>
 		</div>
@@ -78,10 +102,11 @@ export function GrowthCue({ cue }: { cue: string | null }) {
 
 export function ReadinessMeter({ goalId, readiness }: { goalId: string; readiness: Readiness }) {
 	const cue = useGrowthCue(`goals:${goalId}`, readiness);
+	const typical = typicalStudentPct(readiness.expectedPct);
 	return (
 		<div className="flex items-center gap-4" data-testid="study-readiness">
 			<div className="relative">
-				<ReadinessRing readiness={readiness} className="size-28" />
+				<ReadinessRing readiness={readiness} className="size-28" typical />
 				<div className="absolute inset-0 flex flex-col items-center justify-center" aria-hidden="true">
 					<span className="text-2xl font-semibold">{Math.round(readiness.readyPct)}%</span>
 					<span className="text-xs text-muted-foreground">ready</span>
@@ -91,8 +116,12 @@ export function ReadinessMeter({ goalId, readiness }: { goalId: string; readines
 				<p className="text-base"><ReadinessStatus readiness={readiness} /></p>
 				<p className="text-sm">{readinessSummary(readiness)} <GrowthCue cue={cue} /></p>
 				<p className="text-xs text-muted-foreground">
-					{daysText(readiness)}{readiness.expectedPct === null ? "" : ` · tick marks today's pace, ${Math.round(readiness.expectedPct)}%`}
+					{daysText(readiness)}{readiness.expectedPct === null ? "" : ` · white tick marks today's pace, ${Math.round(readiness.expectedPct)}%`}
 				</p>
+				{typical !== null && <p className="text-xs text-muted-foreground">
+					{typicalWords}<EstimateInfo basis={PACE_BASIS} />
+					{readiness.readyPct > typical && <> · <span className="font-medium text-success">ahead of a typical student</span></>}
+				</p>}
 			</div>
 		</div>
 	);

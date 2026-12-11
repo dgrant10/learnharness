@@ -103,7 +103,7 @@ export function StudyBlockNavigation({ study }: { study: StudyChat }) {
 		<div className="relative flex items-center gap-1">
 			{reading ? (
 				<div className="mr-2 flex items-center gap-2" data-testid="study-chat-readiness">
-					<ReadinessRing readiness={reading.readiness} className="size-8" />
+					<ReadinessRing readiness={reading.readiness} className="size-8" typical />
 					<span className="hidden whitespace-nowrap text-xs leading-tight lg:block">
 						<span className="block">{Math.round(reading.readiness.readyPct)}% ready</span>
 						<span className="block text-muted-foreground">{Math.round(reading.readiness.inProgressPct)}% in progress</span>

@@ -3,14 +3,14 @@
  * topics still show as locked. It reads the same evidence and skill statuses
  * as the Today queue; locks are advice, any topic can still be launched.
  *
- * Order: finish the topic in progress (teach, then practice), else re-check a
+ * Order: drill a failed Mastery Exam topic, else finish the topic in progress (teach, then practice), else re-check a
  * passed topic that can become Verified today (or a rehearsal miss), else
  * teach the next new topic, else the usual re-check of a Verified topic.
  * Topics go in confirmed list order, heaviest first near the exam.
  */
 import type { LhMessage } from "../native-messages.ts";
 import type { ActivityType, StudyEvidence, StudyGoal, StudyGoalsRecord } from "./contracts.ts";
-import { deadlineEpoch, teachDatesFor } from "./scheduler.ts";
+import { deadlineEpoch, examMissesFor, teachDatesFor } from "./scheduler.ts";
 import { daysBetween, logicalDate } from "./time.ts";
 import { isCleanSolve, skillProgress } from "./verification.ts";
 
@@ -26,7 +26,7 @@ export const GUIDE = {
 export interface GuideStep {
 	skillId: string;
 	type: ActivityType;
-	kind: "learn" | "practice" | "recheck";
+	kind: "learn" | "practice" | "recheck" | "fix";
 }
 
 export interface GoalGuide {
@@ -77,11 +77,16 @@ export function goalGuide(
 	const misses = new Set(record.rehearsalMisses?.[goal.id] ?? []);
 
 	const path = [...goal.skills].sort((a, b) => (near ? b.weight - a.weight : 0) || a.order - b.order).map((skill) => {
-		const progress = skillProgress(skill.id, own, teachDatesFor(record, goal.id, skill.id));
+		const examMisses = examMissesFor(record, goal.id, skill.id);
+		const progress = skillProgress(skill.id, own, teachDatesFor(record, goal.id, skill.id), examMisses);
+		// A failed exam topic is drilled until it has a clean solve today, then waits for tomorrow.
+		const lastMiss = examMisses.map((miss) => miss.recordedAt).sort().at(-1);
+		const fix = !!lastMiss && progress.status !== "verified"
+			&& !own.some((e) => e.skillId === skill.id && e.localDate === today && e.recordedAt > lastMiss && isCleanSolve(e));
 		const opened = record.activities.filter((a) => a.goalId === goal.id && a.skillId === skill.id && a.status === "open");
 		const passed = progress.status === "verified" || unlockSolves(own.filter((e) => e.skillId === skill.id)) >= GUIDE.unlockSolves;
 		return {
-			skill, progress, passed,
+			skill, progress, passed, fix,
 			left: passed ? 0 : GUIDE.unlockSolves - unlockSolves(own.filter((e) => e.skillId === skill.id)),
 			started: progress.attempts > 0 || opened.length > 0,
 			readyToPractice: progress.attempts > 0 || taught.has(skill.id) || opened.some((a) => a.type === "practice"),
@@ -98,7 +103,9 @@ export function goalGuide(
 		const fresh = open.find((t) => !t.started && !t.passed);
 		const stale = open.find((t) => t.progress.status === "verified" && !!t.progress.lastCleanLocalDate
 			&& daysBetween(t.progress.lastCleanLocalDate, today) >= GUIDE.verifiedRecheckDays);
-		if (current) step = { skillId: current.skill.id, type: current.readyToPractice ? "practice" : "teach", kind: current.readyToPractice ? "practice" : "learn" };
+		const failed = open.find((t) => t.fix);
+		if (failed) step = { skillId: failed.skill.id, type: "practice", kind: "fix" };
+		else if (current) step = { skillId: current.skill.id, type: current.readyToPractice ? "practice" : "teach", kind: current.readyToPractice ? "practice" : "learn" };
 		else if (due) step = { skillId: due.skill.id, type: "practice", kind: "recheck" };
 		else if (fresh) step = { skillId: fresh.skill.id, type: "teach", kind: "learn" };
 		else if (stale) step = { skillId: stale.skill.id, type: "practice", kind: "recheck" };

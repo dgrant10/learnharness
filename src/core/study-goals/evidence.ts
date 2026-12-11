@@ -41,6 +41,20 @@ interface Active {
 	broken: boolean;
 }
 
+/** Every problem statement posed in a Practice chat. */
+export function practiceStatements(messages: readonly LhMessage[]): string[] {
+	return messages.flatMap((message) => {
+		if ((message as { role?: string }).role !== "assistant") return [];
+		const assistant = message as AssistantMessage & { id: string };
+		return assistant.content.flatMap((block, contentIndex) => {
+			if (block.type !== "toolCall") return [];
+			const posed = practiceProblemForCall(messages, { messageId: assistant.id, contentIndex, toolCallId: block.id, toolName: block.name });
+			const statement = (posed?.input as { statement?: unknown } | null | undefined)?.statement;
+			return typeof statement === "string" ? [statement] : [];
+		});
+	});
+}
+
 export function evidenceFromPracticeChat(
 	chatId: string,
 	messages: readonly LhMessage[],

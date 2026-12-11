@@ -54,7 +54,19 @@ import {
 	sanitizeProposal,
 	skillProgress,
 	type ActivityType,
+	MASTERY,
+	masterySlots,
+	masterySeconds,
+	problemBadge,
+	problemFingerprint,
+	studyStreak,
+	topicMedal,
+	goalReadiness,
+	practiceStatements,
 	type CanvasManifestSummary,
+	type ExamMiss,
+	type TopicMedal,
+	type MasterySummary,
 	type GoalProgress,
 	type ProposalRecord,
 	type RehearsalView,
@@ -74,7 +86,7 @@ import { takeRecoveryNotices } from "../store/delete-journal.ts";
 import { studyGoalsStore, type StudyGoalsStore } from "../store/study-goals.ts";
 import { completeRehearsalAnswers, generateRehearsal, gradeRehearsal, rehearsalView,
 	rehearsalExpired,
-	rehearsalQuestionCount, type StoredRehearsal } from "./study-rehearsal.ts";
+	rehearsalQuestionCount, examSeconds, generateMastery, gradeMastery, type StoredMastery, type StoredRehearsal } from "./study-rehearsal.ts";
 import { serverNow } from "./clock.ts";
 import { stores } from "./stores.ts";
 import { resolveRoleSpec } from "../core/settings-resolution.ts";
@@ -160,6 +172,10 @@ export interface TodayView {
 	/** One-time notices; shown once, then gone. */
 	notices: string[];
 	rehearsals: Record<string, { available: boolean; inProgress: boolean; score?: number; questions: number }>;
+	mastery: Record<string, MasterySummary>;
+	achievements: Record<string, { medals: Record<string, TopicMedal>; badges: string[] }>;
+	/** Consecutive days that met the daily minutes. */
+	streak: number;
 	/** The one next step and the locks, per goal. */
 	guides: Record<string, GoalGuide>;
 }
@@ -301,8 +317,77 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			&& rehearsal.confirmedAt === current.confirmedAt && eligibleIds(record, rehearsal.sourceIds)
 			&& rehearsal.sourceIds.every((id) => current.sourceIds.includes(id));
 	};
+	const masteryExams = (goalId: string) => store.readMastery(goalId)?.exams ?? [];
+	/** Topics under the bar in any failed Mastery Exam. */
+	const examMisses = (goalId: string): ExamMiss[] => masteryExams(goalId).flatMap((exam) => {
+		const outcome = exam.result?.mastery;
+		if (!outcome || outcome.passed) return [];
+		return outcome.topics.filter((topic) => topic.score < MASTERY.topicScore)
+			.map((topic) => ({ skillId: topic.skillId, localDate: outcome.localDate, recordedAt: exam.result!.submittedAt }));
+	});
+	const passedExam = (goalId: string) => masteryExams(goalId).find((exam) => exam.result?.mastery?.passed)?.result;
+	/** Every topic Verified. @param record must carry examMisses (schedulingRecord). */
+	const isReady = (record: StudyGoalsRecord, evidence: readonly StudyEvidence[], goal: StudyGoal, now: number) => {
+		const progress = goalProgress(record, evidence, goal, now);
+		return goal.skills.length > 0 && progress.verified === goal.skills.length;
+	};
+	const masterySummary = (record: StudyGoalsRecord, evidence: readonly StudyEvidence[], goal: StudyGoal, now: number): MasterySummary => {
+		const exams = masteryExams(goal.id);
+		const passed = passedExam(goal.id);
+		const last = exams.findLast((exam) => exam.result?.mastery)?.result;
+		const running = exams.at(-1);
+		const inProgress = !!running && !running.result && suitableRehearsal(record, goal, running);
+		const slots = masterySlots(goal);
+		return {
+			unlocked: !passed && isReady(record, evidence, goal, now),
+			inProgress,
+			questions: inProgress ? running.items.length : slots.length,
+			minutes: Math.round((inProgress ? examSeconds(running) : masterySeconds(goal, slots)) / 60),
+			...(passed ? { mastered: { localDate: passed.mastery!.localDate, score: passed.score } } : {}),
+			...(last ? { last: { passed: last.mastery!.passed, score: last.score, topics: last.mastery!.topics, beforeReady: last.mastery!.beforeReady } } : {}),
+		};
+	};
+	const achievements = (record: StudyGoalsRecord, evidence: readonly StudyEvidence[], goal: StudyGoal, now: number) => {
+		const own = evidence.filter((row) => row.goalId === goal.id);
+		const passed = passedExam(goal.id)?.mastery;
+		const medals: Record<string, TopicMedal> = {};
+		const badges: string[] = [];
+		for (const progress of goalProgress(record, evidence, goal, now).skills) {
+			const rows = own.filter((row) => row.skillId === progress.skillId);
+			const inExam = !!passed?.topics.some((topic) => topic.skillId === progress.skillId && topic.score >= MASTERY.topicScore);
+			const medal = topicMedal(rows, progress.status, inExam);
+			if (medal) medals[progress.skillId] = medal;
+			if (problemBadge(rows)) badges.push(progress.skillId);
+		}
+		return { medals, badges };
+	};
+	const streak = (record: StudyGoalsRecord, now: number, tz: string) => studyStreak({
+		activities: record.activities, examTime: store.readExamTime(), budgetMinutes: record.settings.dailyMinutes,
+		now, tz, dayStartHour: record.settings.dayStartHour,
+	});
+	/** A submitted exam's minutes count toward the streak. */
+	const logExamTime = (exam: StoredRehearsal, now: number, tz: string) => {
+		if (!exam.startedAt) return;
+		const seconds = Math.min(examSeconds(exam), Math.max(0, (now - Date.parse(exam.startedAt)) / 1000));
+		store.addExamTime({ id: exam.id, localDate: logicalDate(now, tz, store.read().settings.dayStartHour), minutes: Math.round(seconds / 60) });
+	};
+	/** Everything this goal has already asked: practice chats, practice exams, Mastery Exams. */
+	const pastQuestions = (record: StudyGoalsRecord, evidence: readonly StudyEvidence[], goalId: string) => {
+		const asked = record.activities.filter((a) => a.goalId === goalId && a.chatId)
+			.flatMap((a) => practiceStatements((deps.chats.getChat(a.chatId!)?.messages ?? []) as LhMessage[]));
+		const mastery = store.readMastery(goalId);
+		const questions = [...asked, ...(mastery?.seen ?? []), ...(store.readRehearsal(goalId)?.items ?? []).map((item) => item.question),
+			...(mastery?.exams ?? []).flatMap((exam) => exam.items.map((item) => item.question))];
+		const fingerprints = new Set([
+			...questions.map((question) => problemFingerprint(question)),
+			...evidence.filter((row) => row.goalId === goalId).map((row) => row.fingerprint),
+		].filter((print): print is string => !!print));
+		return { questions, fingerprints };
+	};
+
 	const schedulingRecord = (record: StudyGoalsRecord, evidence: readonly StudyEvidence[]) => ({
 		...record,
+		examMisses: Object.fromEntries(record.goals.map((goal) => [goal.id, examMisses(goal.id)])),
 		goals: record.goals.map((goal) => needsConfirmation(record, goal) ? { ...goal, scopeNeedsConfirmation: true } : goal),
 		rehearsalMisses: Object.fromEntries(record.goals.map((goal) => {
 			const summary = rehearsalSummary(store.readRehearsal(goal.id));
@@ -482,6 +567,10 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					throw new StudyGoalsError("Source selection changed. Start the rehearsal again.", 409);
 				}
 				generated.previous = rehearsalSummary(existing);
+				if (existing) {
+					const mastery: StoredMastery = store.readMastery(goalId) ?? { goalId, exams: [] };
+					store.writeMastery({ ...mastery, seen: [...(mastery.seen ?? []), ...existing.items.map((item) => item.question)] });
+				}
 				store.writeRehearsal(generated);
 				return generated;
 			})();
@@ -489,7 +578,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			try { return view(await creation); } finally { rehearsalStarts.delete(goalId); }
 		},
 
-		async submitRehearsal(goalId: string, id: string, raw: unknown, now: number, signal?: AbortSignal): Promise<RehearsalView> {
+		async submitRehearsal(goalId: string, id: string, raw: unknown, now: number, signal?: AbortSignal, tz?: string): Promise<RehearsalView> {
 			const record = store.readRehearsal(goalId);
 			if (!record || record.id !== id) throw new StudyGoalsError("Unknown rehearsal.", 404);
 			if (record.result) return rehearsalView(record, now);
@@ -507,10 +596,91 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				if (store.readRehearsal(goalId)?.id !== id || !suitableRehearsal(store.read(), goal, record)) throw new StudyGoalsError("This rehearsal was released.", 409);
 				const graded = { ...record, result };
 				store.writeRehearsal(graded);
+				logExamTime(record, now, tz && isValidTimeZone(tz) ? tz : goalTimeZone(goal));
 				return graded;
 			})();
 			rehearsalSubmits.set(id, submission);
 			try { return rehearsalView(await submission, now); } finally { rehearsalSubmits.delete(id); }
+		},
+
+		/** Starts or resumes the Mastery Exam. @param anyway start before Ready. */
+		async startMastery(goalId: string, anyway: boolean, tz: string, signal?: AbortSignal): Promise<RehearsalView> {
+			requireTz(tz);
+			// The countdown starts when the questions are first handed over.
+			const view = (exam: StoredRehearsal) => {
+				const now = serverNow();
+				if (exam.startedAt) return rehearsalView(exam, now);
+				const timed = { ...exam, startedAt: new Date(now).toISOString() };
+				const mastery = store.readMastery(goalId)!;
+				store.writeMastery({ ...mastery, exams: mastery.exams.map((row) => row.id === timed.id ? timed : row) });
+				return rehearsalView(timed, now);
+			};
+			service.reconcileAll();
+			const record = store.read();
+			const goal = record.goals.find((candidate) => candidate.id === goalId);
+			if (!goal) throw new StudyGoalsError("Unknown goal.", 404);
+			requireConfirmedScope(record, goal);
+			const existing = masteryExams(goalId).at(-1);
+			if (existing && !existing.result && suitableRehearsal(record, goal, existing)) return view(existing);
+			if (passedExam(goalId)) throw new StudyGoalsError("This exam is already mastered.", 409);
+			const now = serverNow();
+			const evidence = store.readEvidence();
+			const scheduled = schedulingRecord(record, evidence);
+			if (goalProgress(scheduled, evidence, goal, now).past) throw new StudyGoalsError("This exam date has passed.", 409);
+			const ready = isReady(scheduled, evidence, goal, now);
+			if (!ready && !anyway) throw new StudyGoalsError("The Mastery Exam unlocks when every topic is Verified.", 409);
+			const key = `mastery:${goalId}`;
+			const running = rehearsalStarts.get(key);
+			if (running) return view(await running);
+			const sources = rehearsalSources(record, goal);
+			if (!sources.length) throw new StudyGoalsError("Include study material before starting the Mastery Exam.", 400);
+			const creation = (async () => {
+				const generated = await generateMastery(await getEngine(), goal, sources, pastQuestions(record, evidence, goalId), !ready, signal);
+				if (!suitableRehearsal(store.read(), goal, generated)) {
+					throw new StudyGoalsError("Source selection changed. Start the Mastery Exam again.", 409);
+				}
+				const mastery: StoredMastery = store.readMastery(goalId) ?? { goalId, exams: [] };
+				// An unsubmitted exam from an older scope is dropped, but its questions stay seen.
+				const dropped = mastery.exams.filter((exam) => !exam.result).flatMap((exam) => exam.items.map((item) => item.question));
+				store.writeMastery({ ...mastery, seen: [...(mastery.seen ?? []), ...dropped], exams: [...mastery.exams.filter((exam) => exam.result), generated] });
+				return generated;
+			})();
+			rehearsalStarts.set(key, creation);
+			try { return view(await creation); } finally { rehearsalStarts.delete(key); }
+		},
+
+		async submitMastery(goalId: string, id: string, raw: unknown, now: number, tz: string, signal?: AbortSignal): Promise<RehearsalView> {
+			requireTz(tz);
+			const record = masteryExams(goalId).find((exam) => exam.id === id);
+			if (!record) throw new StudyGoalsError("Unknown Mastery Exam.", 404);
+			if (record.result) return rehearsalView(record, now);
+			const state = store.read();
+			const goal = state.goals.find((row) => row.id === goalId);
+			if (!goal || !suitableRehearsal(state, goal, record)) {
+				throw new StudyGoalsError("This Mastery Exam is no longer available. Start a new one.", 409);
+			}
+			const answers = completeRehearsalAnswers(record, raw, rehearsalExpired(record, now));
+			if (!answers) throw new StudyGoalsError("Answer every question before submitting.", 400);
+			const running = rehearsalSubmits.get(id);
+			if (running) return rehearsalView(await running, now);
+			const submission = (async () => {
+				const localDate = logicalDate(now, tz, state.settings.dayStartHour);
+				const result = await gradeMastery(record, answers, now, localDate, getEngine, signal);
+				const mastery = store.readMastery(goalId);
+				if (!mastery?.exams.some((exam) => exam.id === id) || !suitableRehearsal(store.read(), goal, record)) throw new StudyGoalsError("This Mastery Exam was released.", 409);
+				const graded = { ...record, result };
+				store.writeMastery({ ...mastery, exams: mastery.exams.map((exam) => exam.id === id ? graded : exam) });
+				logExamTime(record, now, tz);
+				return graded;
+			})();
+			rehearsalSubmits.set(id, submission);
+			try { return rehearsalView(await submission, now); } finally { rehearsalSubmits.delete(id); }
+		},
+
+		/** The latest submitted Mastery Exam, for its results screen. */
+		reviewMastery(goalId: string): RehearsalView | null {
+			const exam = masteryExams(goalId).findLast((row) => row.result);
+			return exam ? rehearsalView(exam, serverNow()) : null;
 		},
 
 		setSourceExcluded(id: string, excluded: boolean): StudySource {
@@ -589,6 +759,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				const goal: StudyGoal = {
 					id: newGoalId(), title: parsed.title, ...(parsed.course ? { course: parsed.course } : {}), status: "active",
 					deadline: parsed.deadline, ...((parsed.tz ?? parsed.deadline?.tz) ? { tz: parsed.tz ?? parsed.deadline!.tz } : {}), format: parsed.format,
+					...(parsed.mastery ? { mastery: parsed.mastery } : {}),
 					skills: parsed.skills.map((s, i) => ({ ...s, id: `s${i + 1}`, order: i })),
 					sourceIds: proposal.sourceIds, proposalKey: parsed.proposalKey, mockTarget: r.settings.mockTarget,
 					createdAt: at, confirmedAt: at,
@@ -621,6 +792,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 				goal.deadline = parsed.deadline;
 				if (parsed.tz) goal.tz = parsed.tz;
 				goal.format = parsed.format;
+				if (parsed.mastery) goal.mastery = parsed.mastery;
 				goal.skills = parsed.skills.map((s, i) => {
 					let id = s.id && used.has(s.id) ? s.id : undefined;
 					if (!id) { while (used.has(`s${next}`)) next++; id = `s${next}`; used.add(id); }
@@ -734,7 +906,10 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					return [goal.id, { available: supportsRehearsal(goal), inProgress: !!saved && !saved.result, score: rehearsalSummary(saved)?.score, questions: rehearsalQuestionCount(goal) }];
 				})),
 				goals: scheduled.goals,
-				progress: record.goals.map((g) => goalProgress(record, evidence, g, now)),
+				progress: scheduled.goals.map((g) => goalProgress(scheduled, evidence, g, now)),
+				mastery: Object.fromEntries(scheduled.goals.map((g) => [g.id, masterySummary(scheduled, evidence, g, now)])),
+				achievements: Object.fromEntries(scheduled.goals.map((g) => [g.id, achievements(scheduled, evidence, g, now)])),
+				streak: streak(record, now, tz),
 				guides: Object.fromEntries(scheduled.goals.map((g) => [g.id, goalGuide(scheduled, evidence, g, now, tz, taughtSkills(record, g.id))])),
 				settings: record.settings,
 				sources: record.sources,
@@ -758,7 +933,9 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			const taught = taughtSkills(record, goal.id);
 			const { unlockLeft } = goalGuide(scheduled, evidence, current, now, tz, taught);
 			return {
-				goal, progress: goalProgress(record, evidence, goal, now), dayStartHour: record.settings.dayStartHour,
+				goal, progress: goalProgress(scheduled, evidence, current, now), dayStartHour: record.settings.dayStartHour,
+				streak: streak(record, now, tz),
+				masteryReady: !passedExam(goal.id) && isReady(scheduled, evidence, current, now),
 				topic: {
 					skillId: activity.skillId, type: activity.type, unlockLeft: unlockLeft[activity.skillId] ?? 0,
 					readyToPractice: taught.has(activity.skillId) || evidence.some((e) => e.goalId === goal.id && e.skillId === activity.skillId),
@@ -805,7 +982,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 			// Without an explicit type, resume today's block for this skill if one exists
 			// (launching a teach block would otherwise flip the derived type to practice).
 			const todays = record.activities.find((a) => a.goalId === goal.id && a.skillId === skill.id && a.localDate === localDate);
-			const progress = skillProgress(skill.id, evidence.filter((row) => row.goalId === goal.id), teachDates);
+			const progress = skillProgress(skill.id, evidence.filter((row) => row.goalId === goal.id), teachDates, examMisses(goal.id).filter((miss) => miss.skillId === skill.id));
 			const recheck = progress.status === "verified";
 			const itemType = studySkillItemType(goal, skill);
 			const queue = buildToday(schedulingRecord(record, evidence), evidence, now, tz, omit);

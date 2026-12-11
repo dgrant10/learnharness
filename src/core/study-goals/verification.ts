@@ -53,15 +53,17 @@ function chronological(a: StudyEvidence, b: StudyEvidence): number {
  *
  *  The anchor is the latest of: the first attempt, every teaching block
  *  (a re-teach moves it), and every miss. Verified needs a clean solve on a
- *  later local day than the anchor. A miss clears verification. Teaching
+ *  later local day than the anchor. A miss, or a failed Mastery Exam topic
+ *  (examMisses), clears verification. Teaching
  *  can move the anchor when a skill still needs verification. */
-export function skillProgress(skillId: string, evidence: readonly StudyEvidence[], teachDates: readonly (string | { localDate: string; launchedAt: string })[] = []): SkillProgress {
+export function skillProgress(skillId: string, evidence: readonly StudyEvidence[], teachDates: readonly (string | { localDate: string; launchedAt: string })[] = [], examMisses: readonly { localDate: string; recordedAt: string }[] = []): SkillProgress {
 	const rows = evidence.filter((e) => e.skillId === skillId).sort(chronological);
 	const events = [
+		...examMisses.map((miss) => ({ localDate: miss.localDate, recordedAt: miss.recordedAt, row: undefined, examMiss: true })),
 		...teachDates.map((teach) => typeof teach === "string"
-			? { localDate: teach, recordedAt: "", row: undefined }
-			: { localDate: teach.localDate, recordedAt: teach.launchedAt, row: undefined }),
-		...rows.filter((e) => !e.historical && e.outcome !== "dismissed").map((row) => ({ localDate: row.localDate, recordedAt: row.recordedAt, row })),
+			? { localDate: teach, recordedAt: "", row: undefined, examMiss: false }
+			: { localDate: teach.localDate, recordedAt: teach.launchedAt, row: undefined, examMiss: false }),
+		...rows.filter((e) => !e.historical && e.outcome !== "dismissed").map((row) => ({ localDate: row.localDate, recordedAt: row.recordedAt, row, examMiss: false })),
 	].sort((a, b) => a.localDate.localeCompare(b.localDate) || a.recordedAt.localeCompare(b.recordedAt));
 	let anchor: string | null = null;
 	let anchorMissed = false;
@@ -70,6 +72,13 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 	let verified = false;
 	let everVerified = false;
 	for (const event of events) {
+		if (event.examMiss) {
+			// A weak Mastery Exam topic counts like a miss.
+			verified = false;
+			anchor = event.localDate;
+			anchorMissed = true;
+			continue;
+		}
 		if (!event.row) {
 			if (!verified) {
 				anchor = event.localDate;
@@ -94,7 +103,7 @@ export function skillProgress(skillId: string, evidence: readonly StudyEvidence[
 		}
 	}
 	const attempts = rows.filter((e) => e.outcome !== "dismissed").length;
-	const status: SkillStatus = verified ? "verified" : everVerified ? "reopened" : attempts > 0 || teachDates.length > 0 ? "learning" : "gap";
+	const status: SkillStatus = verified ? "verified" : everVerified ? "reopened" : attempts > 0 || teachDates.length > 0 || examMisses.length > 0 ? "learning" : "gap";
 	const lastClean = rows.findLast(isCleanSolve);
 	const cleanSolves = rows.filter(isCleanSolve).length;
 	return {

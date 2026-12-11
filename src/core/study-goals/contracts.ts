@@ -126,6 +126,22 @@ export interface StudySkill {
 	itemType?: "multiple-choice" | "problem";
 }
 
+export type MasterySectionKind = "true-false" | "multiple-choice" | "problem";
+
+export interface MasterySection {
+	kind: MasterySectionKind;
+	count: number;
+	points: number;
+	minutesEach: number;
+}
+
+/** The Mastery Exam's shape for one course. */
+export interface MasteryFormat {
+	sections: MasterySection[];
+	/** Course rules handed to the question writer. */
+	notes: string;
+}
+
 export type GoalStatus = "active" | "paused";
 
 export interface StudyGoal {
@@ -144,6 +160,8 @@ export interface StudyGoal {
 	proposalKey: string;
 	scopeNeedsConfirmation?: boolean;
 	mockTarget: number;
+	/** Absent = the course default. */
+	mastery?: MasteryFormat;
 	createdAt: string;
 	confirmedAt: string;
 }
@@ -223,9 +241,52 @@ export interface StudyGoalsRecord {
 	activities: StudyActivity[];
 	snoozes: StudySnooze[];
 	historical: HistoricalMapping[];
+	/** Topics failed in a Mastery Exam, derived on read; never persisted. */
+	examMisses?: Record<string, ExamMiss[]>;
 	/** Derived priority signals from the latest submitted rehearsal. */
 	rehearsalMisses?: Record<string, string[]>;
 }
+
+/** A topic under the topic bar in a failed Mastery Exam. */
+export interface ExamMiss {
+	skillId: string;
+	localDate: string;
+	recordedAt: string;
+}
+
+/** Minutes spent in one submitted practice or Mastery Exam (study-goals/exam-time.json). */
+export interface ExamTime {
+	id: string;
+	localDate: string;
+	minutes: number;
+}
+
+export interface MasteryTopicScore {
+	skillId: string;
+	score: number;
+	questions: number;
+}
+
+export interface MasteryOutcome {
+	passed: boolean;
+	topics: MasteryTopicScore[];
+	/** Started with "I want this anyway", before every topic was Verified. */
+	beforeReady: boolean;
+	localDate: string;
+}
+
+export interface MasterySummary {
+	/** Every topic is Verified and the exam is not passed yet. */
+	unlocked: boolean;
+	inProgress: boolean;
+	questions: number;
+	minutes: number;
+	mastered?: { localDate: string; score: number };
+	/** The latest submitted exam. */
+	last?: { passed: boolean; score: number; topics: MasteryTopicScore[]; beforeReady: boolean };
+}
+
+export type TopicMedal = "bronze" | "silver" | "gold";
 
 /** data/study-goals/evidence.json */
 export interface StudyEvidenceRecord {
@@ -298,12 +359,16 @@ export interface RehearsalVerdict {
 	itemId: string;
 	correct: boolean;
 	solution: string;
+	/** Mastery Exam only: 0..1 and, for open questions, a note. */
+	credit?: number;
+	feedback?: string;
 }
 
 export interface RehearsalResult {
 	submittedAt: string;
 	score: number;
 	verdicts: RehearsalVerdict[];
+	mastery?: MasteryOutcome;
 }
 
 export interface RehearsalView {

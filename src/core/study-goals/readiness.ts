@@ -19,6 +19,27 @@ export const READINESS = {
 	urgentHours: 48,
 } as const;
 
+/**
+ * "Typical student" is an ESTIMATE for encouragement, not measured data; the
+ * UI must always label it so. On the readiness ring it is where a steady pace
+ * to exam day would put them today (the same pace as the white tick), minus a
+ * discount because most students cram late, held between floorPct and capPct
+ * so it is never absurdly low or above a common finals average. On an exam
+ * score it is a flat common class average for college finals.
+ */
+export const TYPICAL_STUDENT = {
+	cramDiscount: 10,
+	floorPct: 40,
+	capPct: 70,
+	classAveragePct: 70,
+} as const;
+
+/** Today's estimate on the readiness ring; null when there is no pace (undated or past). */
+export function typicalStudentPct(expectedPct: number | null): number | null {
+	if (expectedPct === null) return null;
+	return Math.min(TYPICAL_STUDENT.capPct, Math.max(TYPICAL_STUDENT.floorPct, expectedPct - TYPICAL_STUDENT.cramDiscount));
+}
+
 export interface ReadinessTopic {
 	skillId: string;
 	name: string;

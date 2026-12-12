@@ -8,7 +8,8 @@ import { useEffect, useState } from "react";
 import { LockIcon, XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ExamQuestions, ExamTimer, type TimedExam } from "@/components/study-exam";
-import { MASTERY, type MasteryOutcome, type MasterySummary, type Readiness, type StudyGoal, type TopicMedal } from "@/src/core";
+import { EstimateInfo } from "@/components/study-readiness";
+import { MASTERY, TYPICAL_STUDENT, type MasteryOutcome, type MasterySummary, type Readiness, type StudyGoal, type TopicMedal } from "@/src/core";
 
 export const MEDALS: Record<TopicMedal, { icon: string; label: string }> = {
 	bronze: { icon: "🥉", label: "Practiced" },
@@ -42,11 +43,16 @@ function RetakeSteps({ goal, readiness }: { goal: StudyGoal; readiness: Readines
 	);
 }
 
-function Results({ goal, readiness, score, outcome }: { goal: StudyGoal; readiness: Readiness; score: number; outcome: MasteryOutcome }) {
+const AVERAGE_BASIS = `An estimate, not measured data: about ${TYPICAL_STUDENT.classAveragePct}% is a common class average on college finals.`;
+
+export function MasteryResults({ goal, readiness, score, outcome }: { goal: StudyGoal; readiness: Readiness; score: number; outcome: MasteryOutcome }) {
 	return (
 		<div className="mt-3 rounded-md border p-3" data-testid="study-mastery-results">
 			<p className="text-lg font-medium">{outcome.passed ? `🏆 Mastered — ${day(outcome.localDate)}, ${percent(score)}` : `Not yet: ${percent(score)}`}</p>
 			{outcome.beforeReady && <p className="text-xs text-muted-foreground">taken before Ready</p>}
+			{Math.round(score * 100) > TYPICAL_STUDENT.classAveragePct && <p className="text-sm text-success" data-testid="study-typical-score">
+				You: {percent(score)} · typical student: ~{TYPICAL_STUDENT.classAveragePct}% <span className="text-xs text-muted-foreground">(estimate)</span><EstimateInfo basis={AVERAGE_BASIS} />
+			</p>}
 			{!outcome.passed && <p className="text-sm text-muted-foreground">A pass needs {percent(MASTERY.passScore)} overall and {percent(MASTERY.topicScore)} in every topic.</p>}
 			<ul className="mt-2 text-sm" aria-label="Score by topic">
 				{outcome.topics.map((topic) => (
@@ -92,7 +98,7 @@ export function MasteryPanel({ goal, summary, readiness, exam }: { goal: StudyGo
 				<p className="mt-2 text-sm">Last exam: {percent(summary.last.score)}, not yet a pass.</p>
 				<RetakeSteps goal={goal} readiness={readiness} />
 			</>}
-			{result?.mastery && <Results goal={goal} readiness={readiness} score={result.score} outcome={result.mastery} />}
+			{result?.mastery && <MasteryResults goal={goal} readiness={readiness} score={result.score} outcome={result.mastery} />}
 			<ExamTimer exam={exam} />
 			{result ? <details className="mt-3 text-sm"><summary>Questions and feedback</summary><ExamQuestions exam={exam} submitLabel="Submit Mastery Exam" /></details>
 				: <ExamQuestions exam={exam} submitLabel="Submit Mastery Exam" />}

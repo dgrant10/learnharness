@@ -245,6 +245,8 @@ export interface StudyGoalsRecord {
 	examMisses?: Record<string, ExamMiss[]>;
 	/** Derived priority signals from the latest submitted rehearsal. */
 	rehearsalMisses?: Record<string, string[]>;
+	/** Skills under the pass line in the latest imported practice exam attempt, weakest first, until a later clean solve. Derived on read; never persisted. */
+	examWeak?: Record<string, string[]>;
 }
 
 /** A topic under the topic bar in a failed Mastery Exam. */

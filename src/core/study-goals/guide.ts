@@ -3,7 +3,7 @@
  * topics still show as locked. It reads the same evidence and skill statuses
  * as the Today queue; locks are advice, any topic can still be launched.
  *
- * Order: drill a failed Mastery Exam topic, else finish the topic in progress (teach, then practice), else re-check a
+ * Order: drill a failed Mastery Exam topic, else the weakest topic of the latest practice exam, else finish the topic in progress (teach, then practice), else re-check a
  * passed topic that can become Verified today (or a rehearsal miss), else
  * teach the next new topic, else the usual re-check of a Verified topic.
  * Topics go in confirmed list order, heaviest first near the exam.
@@ -104,7 +104,9 @@ export function goalGuide(
 		const stale = open.find((t) => t.progress.status === "verified" && !!t.progress.lastCleanLocalDate
 			&& daysBetween(t.progress.lastCleanLocalDate, today) >= GUIDE.verifiedRecheckDays);
 		const failed = open.find((t) => t.fix);
+		const weak = (record.examWeak?.[goal.id] ?? []).map((id) => open.find((t) => t.skill.id === id && t.progress.status !== "verified")).find((t) => !!t);
 		if (failed) step = { skillId: failed.skill.id, type: "practice", kind: "fix" };
+		else if (weak) step = { skillId: weak.skill.id, type: "practice", kind: "fix" };
 		else if (current) step = { skillId: current.skill.id, type: current.readyToPractice ? "practice" : "teach", kind: current.readyToPractice ? "practice" : "learn" };
 		else if (due) step = { skillId: due.skill.id, type: "practice", kind: "recheck" };
 		else if (fresh) step = { skillId: fresh.skill.id, type: "teach", kind: "learn" };

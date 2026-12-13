@@ -1,0 +1,32 @@
+{
+	"schemaVersion": 1,
+	"id": "sample-scm-final",
+	"course": "SCM 100",
+	"goalMatch": "SCM 100",
+	"title": "SCM 100 Sample Practice Final",
+	"timeLimitMinutes": 60,
+	"totalPoints": 100,
+	"sections": [
+		{ "title": "Part 1: Concepts", "points": 60 },
+		{ "title": "Part 2: Quantitative", "points": 40 }
+	],
+	"referenceTables": [
+		{ "id": "rates", "title": "Rate chart ($ per cwt)", "columns": ["Class", "<500", "500"], "rows": [["50", 34.4, 28.32], ["55", 36.94, 30.5]] }
+	],
+	"items": [
+		{ "id": "q1", "number": 1, "type": "multiple_choice", "prompt": "Pick the second letter.", "points": 10, "skill": "s1", "professorConfirmed": true,
+			"options": [{ "key": "a", "text": "first" }, { "key": "b", "text": "second" }, { "key": "c", "text": "third" }], "answer": "b", "explanation": "b is the second letter." },
+		{ "id": "q2", "number": 2, "type": "select_all", "prompt": "Select every vowel. Check all that apply.", "points": 10, "skill": "s1",
+			"options": [{ "key": "a", "text": "a" }, { "key": "b", "text": "b" }, { "key": "c", "text": "e" }], "answer": ["a", "c"] },
+		{ "id": "q3", "number": 3, "type": "true_false", "prompt": "Water is wet.", "points": 10, "skill": "s2", "answer": true },
+		{ "id": "q4", "number": 4, "type": "fill_blank", "prompt": "Ships that reduce speed use <span class=\"bl\"> to save fuel.", "points": 10, "skill": "s2",
+			"acceptedAnswers": ["slow steaming", "slow-steaming"], "explanation": "Slow steaming saves about 40% fuel." },
+		{ "id": "q5", "number": 5, "type": "multiple_choice", "prompt": "Third topic, first question.", "points": 10, "skill": "s3",
+			"options": [{ "key": "a", "text": "yes" }, { "key": "b", "text": "no" }], "answer": "a" },
+		{ "id": "q6", "number": 6, "type": "multiple_choice", "prompt": "Third topic, second question.", "points": 10, "skill": "s3",
+			"options": [{ "key": "a", "text": "yes" }, { "key": "b", "text": "no" }], "answer": "b" },
+		{ "id": "p7-1", "number": "7.", "type": "numeric", "prompt": "Part (a): what is 50 x 2?", "points": 10, "skill": "s1", "answer": 100, "tolerance": 0.5, "unit": "$" },
+		{ "id": "p7-2", "number": "7.", "type": "numeric", "prompt": "Part (b): what is 25 / 2?", "points": 10, "skill": "s2", "answer": 12.5, "tolerance": 0.01 },
+		{ "id": "p8", "number": "8.", "type": "numeric", "prompt": "Total shipping cost?", "points": 20, "skill": "s3", "answer": 3279.04, "tolerance": 1, "unit": "$", "explanation": "24 cwt x 29.99 = 719.76; x4 + 400 = 3,279.04" }
+	]
+}

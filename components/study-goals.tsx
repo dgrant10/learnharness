@@ -15,6 +15,7 @@ import type {
 	ExamProposal,
 	MasteryFormat,
 	MasterySummary,
+	PracticeExamSummary,
 	MasterySectionKind,
 	TopicMedal,
 	GoalGuide,
@@ -28,6 +29,7 @@ import type {
 	TodayBlock,
 	TodayQueue,
 } from "@/src/core";
+import { ImportPracticeExamButton, PracticeExamsPanel } from "@/components/study-practice-exams";
 import { ExamQuestions, ExamTimer, useTimedExam } from "@/components/study-exam";
 import { AchievementNote, MasteredBadge, MasteryPanel, MEDALS, type Earned } from "@/components/study-mastery";
 import { KnowledgeBuckets, READINESS_POLL_MS, ReadinessMeter, ReadinessRow } from "@/components/study-readiness";
@@ -48,6 +50,7 @@ interface TodayView {
 	/** One-time notices from the server (shown once, then gone). */
 	notices?: string[];
 	rehearsals: Record<string, RehearsalSummary>;
+	practiceExams: Record<string, PracticeExamSummary[]>;
 	guides: Record<string, GoalGuide>;
 	mastery: Record<string, MasterySummary>;
 	achievements: Record<string, { medals: Record<string, TopicMedal>; badges: string[] }>;
@@ -102,6 +105,7 @@ export function StudyGoalsScreen() {
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [adding, setAdding] = useState(false);
+	const [imported, setImported] = useState<{ ok: string[]; errors: string[] }>();
 	const tz = useMemo(browserTz, []);
 	const now = Date.now();
 
@@ -178,6 +182,7 @@ export function StudyGoalsScreen() {
 			<TopBar>
 				<h1 className="min-w-0 truncate font-title text-3xl tracking-tight">Study goals</h1>
 				<div className="min-w-4 flex-1" aria-hidden="true" />
+				<ImportPracticeExamButton onDone={async (message) => { setImported(message); await refresh(); }} />
 				<Button variant="ghost" size="sm" onClick={() => setAdding(true)} data-testid="study-add-exam"><PlusIcon className="size-4" /> Add exam</Button>
 			</TopBar>
 			<div className="min-h-0 flex-1 overflow-y-auto">
@@ -185,6 +190,8 @@ export function StudyGoalsScreen() {
 					{error && <p role="alert" className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">{error}</p>}
 					{view?.warnings?.map((warning) => <p key={warning} role="status" data-testid="study-warning" className="rounded-md border border-warning/40 px-3 py-2 text-sm text-warning">{warning}</p>)}
 					{view?.notices?.map((notice) => <p key={notice} role="status" data-testid="study-notice" className="rounded-md border px-3 py-2 text-sm text-muted-foreground">{notice}</p>)}
+					{imported?.ok.map((line) => <p key={line} role="status" data-testid="study-import-ok" className="rounded-md border px-3 py-2 text-sm">{line}</p>)}
+					{imported?.errors.map((line) => <p key={line} role="alert" data-testid="study-import-error" className="rounded-md border border-destructive/40 px-3 py-2 text-sm text-destructive">{line}</p>)}
 					{stale && <p role="status" className="text-xs text-muted-foreground">Progress is not updating right now. Retrying.</p>}
 					{adding && <AddExam tz={tz} onCancel={() => setAdding(false)} onDone={async () => { setAdding(false); await refresh(); }} />}
 					{!view ? <p role="status" className="text-sm text-muted-foreground">Loading…</p> : (
@@ -202,7 +209,7 @@ export function StudyGoalsScreen() {
 							{exams.map(({ goal, readiness, deadlineAt }) => (
 								<ExamPath key={goal.id} goal={goal} readiness={readiness} guide={view.guides[goal.id]!} deadlineAt={deadlineAt} now={now} busy={busy}
 									tz={tz} sourceName={(id) => view.sources.find((x) => x.id === id)?.name ?? "source"} onLaunch={(skillId, type) => launch(goal.id, skillId, type)} onPause={() => togglePause(goal)} onSave={(body) => saveGoal(goal.id, body)}
-									sources={view.sources.filter((source) => goal.sourceIds.includes(source.id))} onRefresh={refresh} rehearsal={view.rehearsals[goal.id]}
+									sources={view.sources.filter((source) => goal.sourceIds.includes(source.id))} onRefresh={refresh} rehearsal={view.rehearsals[goal.id]} practiceExams={view.practiceExams[goal.id] ?? []}
 									mastery={view.mastery[goal.id]!} achievements={view.achievements[goal.id]!} />
 							))}
 						</>
@@ -277,7 +284,8 @@ function TodayCard({ view, now, busy, skillName, onStart, onOpen, onSkip, onBudg
 	);
 }
 
-function ExamPath({ goal, readiness, guide, deadlineAt, now, busy, tz, sourceName, onLaunch, onPause, onSave, sources, onRefresh, rehearsal, mastery, achievements }: {
+function ExamPath({ goal, readiness, guide, deadlineAt, now, busy, tz, sourceName, onLaunch, onPause, onSave, sources, onRefresh, rehearsal, mastery, achievements, practiceExams }: {
+	practiceExams: PracticeExamSummary[];
 	mastery: MasterySummary; achievements: TodayView["achievements"][string]; goal: StudyGoal; sources: StudySource[]; onRefresh: () => Promise<void>; rehearsal?: RehearsalSummary; readiness: Readiness; guide: GoalGuide; deadlineAt: number | null; now: number; busy: string | null; tz: string; sourceName: (id: string) => string;
 	onLaunch: (skillId: string, type?: "teach" | "practice") => void; onPause: () => void; onSave: (body: unknown) => Promise<void>;
 }) {
@@ -358,6 +366,7 @@ function ExamPath({ goal, readiness, guide, deadlineAt, now, busy, tz, sourceNam
 			<KnowledgeBuckets readiness={readiness} locked={guide.locked} medals={achievements.medals} badges={achievements.badges} disabled={busy !== null} onPractice={(skillId) => onLaunch(skillId, "practice")} />
 			{(rehearsal?.available || rehearsal?.inProgress || rehearsal?.score !== undefined) &&
 				<RehearsalPanel goal={goal} summary={rehearsal} unlocked={readiness.status === "ready" || guide.allPassed} recheckFirst={recheckFirst} onRefresh={onRefresh} />}
+			<PracticeExamsPanel goalId={goal.id} exams={practiceExams} />
 			<MasteryPanel goal={goal} summary={mastery} readiness={readiness} exam={masteryExam} />
 			{sources.length > 0 && <details className="mt-3 text-sm"><summary>Sources</summary>
 				<StudySourceRows sources={sources} onToggle={async () => onRefresh()} />

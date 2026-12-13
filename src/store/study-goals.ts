@@ -6,6 +6,7 @@
  *                     append-only by attemptId (never deleted with chats)
  *   proposals/<key>.json  cached proposer runs
  *   mastery/<goal>.json  every Mastery Exam sat for a goal, and questions already shown
+ *   practice-exams/<goal>.json  imported *.exam.json files, drafts and graded attempts
  *   exam-time.json    minutes spent in submitted exams (counts toward the streak)
  *   sources/<id>.md   converted source text, keyed by SHA-256 of bytes
  *
@@ -26,6 +27,7 @@ import {
 	type StudyEvidenceRecord,
 	type StudyGoalsRecord,
 } from "../core/study-goals/contracts.ts";
+import type { StoredPracticeExams } from "../core/study-goals/practice-exam.ts";
 import type { StoredMastery, StoredRehearsal } from "../server/study-rehearsal.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { prepareStoredWrite, readStoredFile } from "./stored-data.ts";
@@ -43,6 +45,8 @@ export interface StudyGoalsStore {
 	read(): StudyGoalsRecord;
 	readMastery(goalId: string): StoredMastery | null;
 	writeMastery(mastery: StoredMastery): void;
+	readPracticeExams(goalId: string): StoredPracticeExams | null;
+	writePracticeExams(stored: StoredPracticeExams): void;
 	readExamTime(): ExamTime[];
 	/** Adds the row unless its exam is already recorded. */
 	addExamTime(row: ExamTime): void;
@@ -90,6 +94,7 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 	const proposalsDir = path.join(/* turbopackIgnore: true */ dir, "proposals");
 	const rehearsalsDir = path.join(/* turbopackIgnore: true */ dir, STUDY_REHEARSALS_SUBDIR);
 	const sourcesDir = path.join(/* turbopackIgnore: true */ dir, "sources");
+	const practiceDir = path.join(/* turbopackIgnore: true */ dir, "practice-exams");
 	const masteryDir = path.join(/* turbopackIgnore: true */ dir, "mastery");
 	const examTimeFile = path.join(/* turbopackIgnore: true */ dir, "exam-time.json");
 	const readExamTime = (): ExamTime[] => (readJson(examTimeFile) as { exams?: ExamTime[] } | undefined)?.exams ?? [];
@@ -169,6 +174,14 @@ export function createStudyGoalsStore(dir: string = STUDY_GOALS_DIR): StudyGoals
 		writeMastery(mastery) {
 			if (!SAFE_KEY.test(mastery.goalId)) throw new Error("Invalid mastery goal id");
 			write(path.join(/* turbopackIgnore: true */ masteryDir, `${mastery.goalId}.json`), mastery);
+		},
+		readPracticeExams(goalId) {
+			if (!SAFE_KEY.test(goalId)) return null;
+			return (readJson(path.join(/* turbopackIgnore: true */ practiceDir, `${goalId}.json`)) as StoredPracticeExams | undefined) ?? null;
+		},
+		writePracticeExams(stored) {
+			if (!SAFE_KEY.test(stored.goalId)) throw new Error("Invalid practice exam goal id");
+			write(path.join(/* turbopackIgnore: true */ practiceDir, `${stored.goalId}.json`), stored);
 		},
 		readExamTime,
 		addExamTime(row) {

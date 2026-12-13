@@ -1,0 +1,64 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://learnharness.local/practice-exam.schema.json",
+	"title": "LearnHarness practice exam (*.exam.json)",
+	"description": "See docs/practice-exams.md. The app's own validator is parsePracticeExam in src/core/study-goals/practice-exam.ts; it also checks that item points add up to totalPoints and that every skill exists on the matched Study Goal.",
+	"type": "object",
+	"required": ["schemaVersion", "id", "goalMatch", "title", "totalPoints", "items"],
+	"properties": {
+		"schemaVersion": { "const": 1 },
+		"id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,100}$", "description": "Stable. Importing the same id again replaces the exam and keeps its attempts." },
+		"course": { "type": "string" },
+		"goalMatch": { "type": "string", "description": "Matched to a Study Goal's course (case and punctuation ignored), then its title. Falls back to `course` when absent." },
+		"title": { "type": "string", "minLength": 1 },
+		"timeLimitMinutes": { "type": "number", "exclusiveMinimum": 0, "description": "A soft limit: the countdown never submits for you." },
+		"totalPoints": { "type": "number", "exclusiveMinimum": 0 },
+		"sections": {
+			"type": "array",
+			"items": { "type": "object", "required": ["title", "points"], "properties": { "title": { "type": "string" }, "points": { "type": "number" } } },
+			"description": "Items are assigned to sections in file order by cumulative points, unless an item sets `section`."
+		},
+		"referenceTables": {
+			"type": "array",
+			"items": {
+				"type": "object",
+				"required": ["id", "title", "columns", "rows"],
+				"properties": {
+					"id": { "type": "string" },
+					"title": { "type": "string" },
+					"columns": { "type": "array", "items": { "type": ["string", "number"] } },
+					"rows": { "type": "array", "items": { "type": "array", "items": { "type": ["string", "number"] } } }
+				}
+			}
+		},
+		"items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/item" } }
+	},
+	"$defs": {
+		"option": { "type": "object", "required": ["key", "text"], "properties": { "key": { "type": "string" }, "text": { "type": "string" } } },
+		"base": {
+			"type": "object",
+			"required": ["id", "type", "prompt", "points", "skill"],
+			"properties": {
+				"id": { "type": "string", "description": "Unique within the exam." },
+				"number": { "type": ["string", "number"], "description": "Display label, e.g. 12 or \"27.\". Several items may share one (parts of a problem). Items keep file order." },
+				"type": { "enum": ["multiple_choice", "select_all", "true_false", "fill_blank", "numeric"] },
+				"prompt": { "type": "string", "description": "Plain text. <span class=\"bl\"> marks a blank; other tags are stripped." },
+				"points": { "type": "number", "exclusiveMinimum": 0 },
+				"skill": { "type": "string", "description": "A skill id on the matched Study Goal, e.g. s1." },
+				"section": { "type": "integer", "minimum": 1, "description": "Optional 1-based index into `sections`." },
+				"explanation": { "type": "string", "description": "Shown after grading for missed items." },
+				"professorConfirmed": { "type": "boolean", "description": "Carried through; does not affect grading." }
+			}
+		},
+		"item": {
+			"allOf": [{ "$ref": "#/$defs/base" }],
+			"oneOf": [
+				{ "properties": { "type": { "const": "multiple_choice" }, "options": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/option" } }, "answer": { "type": "string", "description": "An option key." } }, "required": ["options", "answer"] },
+				{ "properties": { "type": { "const": "select_all" }, "options": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/option" } }, "answer": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Option keys. All-or-nothing." } }, "required": ["options", "answer"] },
+				{ "properties": { "type": { "const": "true_false" }, "answer": { "type": "boolean" } }, "required": ["answer"] },
+				{ "properties": { "type": { "const": "fill_blank" }, "acceptedAnswers": { "type": "array", "minItems": 1, "items": { "type": "string" } } }, "required": ["acceptedAnswers"] },
+				{ "properties": { "type": { "const": "numeric" }, "answer": { "type": "number" }, "tolerance": { "type": "number", "minimum": 0, "default": 0 }, "unit": { "type": "string" } }, "required": ["answer"] }
+			]
+		}
+	}
+}

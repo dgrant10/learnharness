@@ -36,6 +36,17 @@ import {
 	dueAtInZone,
 	buildToday,
 	evidenceFromPracticeChat,
+	gradeExam,
+	parsePracticeExam,
+	publicExam,
+	skillEvidence,
+	skillOutcome,
+	weakSkills,
+	type PracticeAnswer,
+	type PracticeAnswers,
+	type PracticeAttempt,
+	type PracticeExamSummary,
+	type StoredPracticeExam,
 	goalProgress,
 	goalGuide,
 	teachCheckPassed,
@@ -163,6 +174,7 @@ export interface IntakeResult {
 
 export interface TodayView {
 	queue: TodayQueue;
+	practiceExams: Record<string, PracticeExamSummary[]>;
 	goals: StudyGoal[];
 	progress: GoalProgress[];
 	settings: StudySettings;
@@ -385,14 +397,76 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		return { questions, fingerprints };
 	};
 
+	// ─── Imported practice exams (*.exam.json) ─────────────────────────────
+	const practiceOf = (goalId: string) => store.readPracticeExams(goalId) ?? { goalId, exams: [] };
+	const latestPracticeAttempt = (goalId: string): PracticeAttempt | undefined => practiceOf(goalId).exams
+		.flatMap((entry) => entry.attempts).sort((a, b) => a.submittedAt.localeCompare(b.submittedAt)).at(-1);
+	const findPractice = (goalId: string, examId: string) => {
+		const file = practiceOf(goalId);
+		const entry = file.exams.find((e) => e.exam.id === examId);
+		if (!entry) throw new StudyGoalsError("Unknown practice exam.", 404);
+		return { file, entry };
+	};
+	const normGoal = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+	const matchGoal = (record: StudyGoalsRecord, match: string): StudyGoal => {
+		const wanted = normGoal(match);
+		let hits = record.goals.filter((g) => g.course && normGoal(g.course) === wanted);
+		if (hits.length === 0) hits = record.goals.filter((g) => normGoal(g.title).includes(wanted));
+		if (hits.length > 1) hits = hits.filter((g) => g.status === "active");
+		if (hits.length === 0) throw new StudyGoalsError(`No Study Goal matches "${match}". Add that exam first, then import the practice exam.`, 404);
+		if (hits.length > 1) throw new StudyGoalsError(`Several Study Goals match "${match}". Pause the ones you are not using and import again.`, 409);
+		return hits[0]!;
+	};
+	const practiceSummary = (entry: StoredPracticeExam): PracticeExamSummary => ({
+		id: entry.exam.id, title: entry.exam.title, totalPoints: entry.exam.totalPoints, items: entry.exam.items.length,
+		...(entry.exam.timeLimitMinutes ? { timeLimitMinutes: entry.exam.timeLimitMinutes } : {}),
+		inProgress: !!entry.draft,
+		attempts: entry.attempts.map((a) => ({ id: a.id, submittedAt: a.submittedAt, earned: a.grade.earned, total: a.grade.total })),
+	});
+	const cleanAnswers = (exam: StoredPracticeExam["exam"], raw: unknown): PracticeAnswers => {
+		const out: PracticeAnswers = {};
+		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return out;
+		const known = new Set(exam.items.map((i) => i.id));
+		for (const [id, value] of Object.entries(raw)) {
+			if (!known.has(id)) continue;
+			if (typeof value === "string" && value.length <= 500) out[id] = value;
+			else if (typeof value === "boolean") out[id] = value;
+			else if (Array.isArray(value) && value.length <= 26 && value.every((v) => typeof v === "string" && v.length <= 20)) out[id] = value as string[];
+		}
+		return out;
+	};
+	const cleanFlags = (exam: StoredPracticeExam["exam"], raw: unknown): string[] => {
+		const known = new Set(exam.items.map((i) => i.id));
+		return Array.isArray(raw) ? [...new Set(raw.filter((id): id is string => typeof id === "string" && known.has(id)))] : [];
+	};
+	const practiceView = (goalId: string, entry: StoredPracticeExam, now: number) => {
+		const goal = store.read().goals.find((g) => g.id === goalId);
+		return {
+			goal: { id: goalId, title: goal?.title ?? "", skills: (goal?.skills ?? []).map((s) => ({ id: s.id, name: s.name })) },
+			exam: publicExam(entry.exam),
+			...(entry.draft ? { draft: entry.draft, elapsedSeconds: Math.max(0, Math.round((now - Date.parse(entry.draft.startedAt)) / 1000)) } : {}),
+			attempts: entry.attempts,
+		};
+	};
+
+	/** Skills under the pass line in the goal's latest practice-exam attempt and not yet cleanly solved since, weakest first. */
+	const examWeakFor = (goalId: string, evidence: readonly StudyEvidence[]): string[] => {
+		const practice = latestPracticeAttempt(goalId);
+		if (!practice) return [];
+		const solved = new Set(evidence.filter((row) => row.goalId === goalId && row.recordedAt > practice.submittedAt && isCleanSolve(row)).map((row) => row.skillId));
+		return weakSkills(practice.grade).filter((id) => !solved.has(id));
+	};
+
 	const schedulingRecord = (record: StudyGoalsRecord, evidence: readonly StudyEvidence[]) => ({
 		...record,
 		examMisses: Object.fromEntries(record.goals.map((goal) => [goal.id, examMisses(goal.id)])),
 		goals: record.goals.map((goal) => needsConfirmation(record, goal) ? { ...goal, scopeNeedsConfirmation: true } : goal),
+		examWeak: Object.fromEntries(record.goals.map((goal) => [goal.id, examWeakFor(goal.id, evidence)])),
 		rehearsalMisses: Object.fromEntries(record.goals.map((goal) => {
 			const summary = rehearsalSummary(store.readRehearsal(goal.id));
 			const resolved = new Set(evidence.filter((row) => row.goalId === goal.id && row.recordedAt > (summary?.submittedAt ?? "") && isCleanSolve(row)).map((row) => row.skillId));
-			return [goal.id, summary?.missedSkillIds.filter((id) => !resolved.has(id)) ?? []];
+			// Weak skills of an imported practice exam also raise priority, like a rehearsal miss.
+			return [goal.id, [...new Set([...(summary?.missedSkillIds.filter((id) => !resolved.has(id)) ?? []), ...examWeakFor(goal.id, evidence)])]];
 		})),
 	});
 
@@ -678,6 +752,92 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 		},
 
 		/** The latest submitted Mastery Exam, for its results screen. */
+		/** Imports one `*.exam.json` onto the Study Goal whose course matches its goalMatch. Same exam id = replace the exam, keep attempts. */
+		importPracticeExam(input: unknown, now: number): { goalId: string; goalTitle: string; replaced: boolean; exam: PracticeExamSummary } {
+			let raw = input;
+			if (typeof input === "string") {
+				try { raw = JSON.parse(input.replace(/^﻿/, "")); } catch { throw new StudyGoalsError("This file is not valid JSON.", 400); }
+			}
+			const parsed = parsePracticeExam(raw);
+			if (parsed.errors) throw new StudyGoalsError(`Can't import this exam: ${parsed.errors.slice(0, 5).join(" ")}${parsed.errors.length > 5 ? ` (+${parsed.errors.length - 5} more)` : ""}`, 400);
+			const { exam } = parsed;
+			const goal = matchGoal(store.read(), exam.goalMatch);
+			const skillIds = new Set(goal.skills.map((s) => s.id));
+			const unknown = [...new Set(exam.items.map((i) => i.skill).filter((id) => !skillIds.has(id)))];
+			if (unknown.length) throw new StudyGoalsError(`These skills are not on "${goal.title}": ${unknown.join(", ")}. Its skills are ${[...skillIds].join(", ")}.`, 400);
+			const file = practiceOf(goal.id);
+			const existing = file.exams.find((e) => e.exam.id === exam.id);
+			if (existing) {
+				existing.exam = exam;
+				if (existing.draft) existing.draft = { ...existing.draft, answers: cleanAnswers(exam, existing.draft.answers), flagged: cleanFlags(exam, existing.draft.flagged), at: Math.min(existing.draft.at, exam.items.length - 1) };
+			} else {
+				file.exams.push({ exam, importedAt: new Date(now).toISOString(), attempts: [] });
+			}
+			store.writePracticeExams(file);
+			return { goalId: goal.id, goalTitle: goal.title, replaced: !!existing, exam: practiceSummary(file.exams.find((e) => e.exam.id === exam.id)!) };
+		},
+
+		/** The exam as the learner sees it (no answers), the saved draft and every graded attempt. Starts the clock when asked. */
+		practiceExam(goalId: string, examId: string, now: number, start = false) {
+			const { file, entry } = findPractice(goalId, examId);
+			if (start && !entry.draft) {
+				const stamp = new Date(now).toISOString();
+				entry.draft = { answers: {}, flagged: [], at: 0, startedAt: stamp, updatedAt: stamp };
+				store.writePracticeExams(file);
+			}
+			return practiceView(goalId, entry, now);
+		},
+
+		/** Saves answers as the learner goes (and starts the clock if it had not started). */
+		savePracticeDraft(goalId: string, examId: string, raw: unknown, now: number): { savedAt: string } {
+			const { file, entry } = findPractice(goalId, examId);
+			const body = (typeof raw === "object" && raw !== null ? raw : {}) as { answers?: unknown; flagged?: unknown; at?: unknown };
+			const at = typeof body.at === "number" && Number.isInteger(body.at) ? Math.min(Math.max(0, body.at), entry.exam.items.length - 1) : entry.draft?.at ?? 0;
+			const savedAt = new Date(now).toISOString();
+			entry.draft = {
+				answers: cleanAnswers(entry.exam, body.answers), flagged: cleanFlags(entry.exam, body.flagged), at,
+				startedAt: entry.draft?.startedAt ?? savedAt, updatedAt: savedAt,
+			};
+			store.writePracticeExams(file);
+			return { savedAt };
+		},
+
+		/** Abandons the attempt in progress (nothing is graded or recorded). */
+		discardPracticeDraft(goalId: string, examId: string): void {
+			const { file, entry } = findPractice(goalId, examId);
+			delete entry.draft;
+			store.writePracticeExams(file);
+		},
+
+		/** Grades the attempt, stores it, and writes one evidence row per tested skill through the ordinary evidence path. */
+		submitPracticeExam(goalId: string, examId: string, raw: unknown, now: number, tz: string) {
+			requireTz(tz);
+			const { file, entry } = findPractice(goalId, examId);
+			const body = (typeof raw === "object" && raw !== null ? raw : {}) as { answers?: unknown; flagged?: unknown };
+			if (!entry.draft && body.answers === undefined) throw new StudyGoalsError("Start the exam first.", 400);
+			const answers: PracticeAnswers = { ...(entry.draft?.answers ?? {}), ...cleanAnswers(entry.exam, body.answers) };
+			const flagged = body.flagged === undefined ? entry.draft?.flagged ?? [] : cleanFlags(entry.exam, body.flagged);
+			const record = store.read();
+			if (!record.goals.some((g) => g.id === goalId)) throw new StudyGoalsError("Unknown goal.", 404);
+			const startedAt = entry.draft?.startedAt ?? new Date(now).toISOString();
+			const grade = gradeExam(entry.exam, answers);
+			const attemptId = `${examId}:${now}`;
+			const localDate = logicalDate(now, tz, record.settings.dayStartHour);
+			const seconds = Math.max(0, Math.round((now - Date.parse(startedAt)) / 1000));
+			const attempt: PracticeAttempt = {
+				id: attemptId, startedAt, submittedAt: new Date(now).toISOString(), localDate, tz, seconds, grade, flagged,
+				effects: grade.skills.map((s) => ({ skillId: s.skillId, outcome: skillOutcome(s) })),
+			};
+			// Evidence first (idempotent by attemptId); a crash before the attempt is saved leaves the draft to resubmit.
+			store.appendEvidence(skillEvidence({ examId, attemptId, goalId, grade, submittedAt: now, tz, dayStartHour: record.settings.dayStartHour }));
+			const cap = (entry.exam.timeLimitMinutes ?? 120) * 60;
+			store.addExamTime({ id: `practice:${attemptId}`, localDate, minutes: Math.round(Math.min(seconds, cap) / 60) });
+			entry.attempts.push(attempt);
+			delete entry.draft;
+			store.writePracticeExams(file);
+			return { attempt, ...practiceView(goalId, entry, now) };
+		},
+
 		reviewMastery(goalId: string): RehearsalView | null {
 			const exam = masteryExams(goalId).findLast((row) => row.result);
 			return exam ? rehearsalView(exam, serverNow()) : null;
@@ -906,6 +1066,7 @@ export function createStudyGoalsService(deps: StudyGoalsDeps) {
 					return [goal.id, { available: supportsRehearsal(goal), inProgress: !!saved && !saved.result, score: rehearsalSummary(saved)?.score, questions: rehearsalQuestionCount(goal) }];
 				})),
 				goals: scheduled.goals,
+				practiceExams: Object.fromEntries(scheduled.goals.map((g) => [g.id, practiceOf(g.id).exams.map(practiceSummary)])),
 				progress: scheduled.goals.map((g) => goalProgress(scheduled, evidence, g, now)),
 				mastery: Object.fromEntries(scheduled.goals.map((g) => [g.id, masterySummary(scheduled, evidence, g, now)])),
 				achievements: Object.fromEntries(scheduled.goals.map((g) => [g.id, achievements(scheduled, evidence, g, now)])),

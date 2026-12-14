@@ -1,0 +1,8 @@
+: keepalive
+
+data: {"type":"text_delta","text":"FIFO"}
+
+data: {"type":"text_delta","text":" uses older costs first."}
+
+data: [DONE]
+

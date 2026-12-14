@@ -1,0 +1,11 @@
+{
+  "id": "c",
+  "title": "Inventory",
+  "turnInFlight": false,
+  "hasMessages": true,
+  "messages": [
+    {"role": "user", "text": "Help me study inventory valuation."},
+    {"role": "assistant", "text": "Let’s compare FIFO and LIFO."},
+    {"role": "user", "text": "Start with FIFO."}
+  ]
+}

@@ -1,0 +1,43 @@
+name: LearnHarness
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  LearnHarness:
+    type: application
+    platform: iOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dgrant10.LearnHarness
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_CFBundleDisplayName: LearnHarness
+        TARGETED_DEVICE_FAMILY: 1
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  LearnHarnessTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+      - path: ../../src/server/ios-api-routes.json
+        buildPhase: resources
+    dependencies:
+      - target: LearnHarness
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dgrant10.LearnHarnessTests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  LearnHarness:
+    build:
+      targets:
+        LearnHarness: all
+    test:
+      targets:
+        - name: LearnHarnessTests
+          parallelizable: false
